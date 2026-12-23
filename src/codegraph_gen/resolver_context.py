@@ -8,7 +8,7 @@ early termination of the resolver chain.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self, cast, final
 
@@ -16,6 +16,12 @@ from codegraph_gen.scope import FileSymbolScope
 
 if TYPE_CHECKING:
     from codegraph_gen.resolver_strategy import LanguageResolverStrategy
+
+_EMPTY_MAPPING: MappingProxyType[str, Any] = MappingProxyType({})
+
+
+def _empty_mapping() -> MappingProxyType[str, Any]:
+    return _EMPTY_MAPPING
 
 
 # ---------------------------------------------------------------------------
@@ -123,20 +129,20 @@ class ResolutionContext:
     Used for multi-hop attribute chains such as ``o.inner().value()``."""
 
     # ── fast precomputed indexes (read-only references) ────────────────────
-    class_like_symbols: MappingProxyType = MappingProxyType({})
+    class_like_symbols: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of symbol label → list/tuple of class/struct/interface/enum node IDs."""
 
-    methods_by_class: MappingProxyType = MappingProxyType({})
+    methods_by_class: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of class node ID → {method_name: method_node_id}."""
 
-    dir_to_symbols: MappingProxyType = MappingProxyType({})
+    dir_to_symbols: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of directory path string → tuple of symbol node IDs (for package-level scope)."""
 
-    file_to_nodes: MappingProxyType = MappingProxyType({})
+    file_to_nodes: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of source_file path string → tuple of contained node IDs."""
 
-    class_ancestors: MappingProxyType = MappingProxyType({})
+    class_ancestors: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of class node ID → precomputed MRO ancestor node ID tuple (excluding self)."""
 
-    parent_of: MappingProxyType = MappingProxyType({})
+    parent_of: MappingProxyType = field(default_factory=_empty_mapping)
     """Read-only map of child node ID → containing parent node ID (from contains edges)."""
