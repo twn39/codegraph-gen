@@ -1,11 +1,13 @@
 import logging
 from pathlib import Path
+
 import tree_sitter
 import tree_sitter_go
+
 from codegraph_gen.parser.base import (
-    BaseParser,
-    ASTVisitor,
     ASTParsingContext,
+    ASTVisitor,
+    BaseParser,
     register_parser,
 )
 from codegraph_gen.parser.common import VisitorMixin
@@ -163,7 +165,7 @@ class GoParser(BaseParser):
             comment_text = source[prev.start_byte : prev.end_byte].decode(
                 "utf-8", errors="replace"
             )
-            clean_text = comment_text.strip().lstrip("//").strip()
+            clean_text = comment_text.strip().lstrip("/").strip()
             comments.append(clean_text)
             prev = prev.prev_sibling
 
@@ -189,7 +191,7 @@ class GoParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

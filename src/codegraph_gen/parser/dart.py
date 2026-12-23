@@ -420,7 +420,7 @@ class DartParser(BaseParser):
                 .decode("utf-8", errors="replace")
                 .strip()
             )
-            if comment_text.startswith("///") or comment_text.startswith("/**"):
+            if comment_text.startswith(("///", "/**")):
                 doc_lines.insert(0, comment_text)
             prev = prev.prev_sibling
         return "\n".join(doc_lines)

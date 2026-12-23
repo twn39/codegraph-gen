@@ -1,4 +1,6 @@
 import re
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import (
     LanguageResolverStrategy,
     _unwrap_type_name,
@@ -7,9 +9,9 @@ from codegraph_gen.resolver_strategy.base import (
 
 class JavaScriptStrategy(LanguageResolverStrategy):
     name = "javascript"
-    file_extensions = {".js", ".mjs", ".cjs"}
-    import_search_suffixes = [".js", ".mjs", ".cjs"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".js", ".mjs", ".cjs"}
+    import_search_suffixes: ClassVar[list[str]] = [".js", ".mjs", ".cjs"]
+    builtin_functions: ClassVar[set[str]] = {
         "console",
         "require",
         "module",
@@ -43,7 +45,7 @@ class JavaScriptStrategy(LanguageResolverStrategy):
         "clearInterval",
         "global",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "fs",
         "path",
     }
@@ -51,8 +53,8 @@ class JavaScriptStrategy(LanguageResolverStrategy):
 
 class TypeScriptStrategy(JavaScriptStrategy):
     name = "typescript"
-    file_extensions = {".ts", ".tsx"}
-    import_search_suffixes = [".ts", ".tsx"]
+    file_extensions: ClassVar[set[str]] = {".ts", ".tsx"}
+    import_search_suffixes: ClassVar[list[str]] = [".ts", ".tsx"]
 
     def extract_return_type(self, signature: str) -> str | None:
         match = re.search(r":\s*([^;={(\n]+)", signature)

@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import (
     LanguageResolverStrategy,
     extract_arrow_return_type,
@@ -6,9 +8,9 @@ from codegraph_gen.resolver_strategy.base import (
 
 class RustStrategy(LanguageResolverStrategy):
     name = "rust"
-    file_extensions = {".rs"}
-    import_search_suffixes = [".rs"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".rs"}
+    import_search_suffixes: ClassVar[list[str]] = [".rs"]
+    builtin_functions: ClassVar[set[str]] = {
         "println!",
         "print!",
         "format!",
@@ -24,7 +26,7 @@ class RustStrategy(LanguageResolverStrategy):
         "Err",
         "Default",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "std",
         "core",
         "alloc",

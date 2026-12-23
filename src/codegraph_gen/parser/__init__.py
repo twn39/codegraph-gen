@@ -3,7 +3,8 @@ import logging
 import pkgutil
 import sys
 from pathlib import Path
-from codegraph_gen.parser.base import BaseParser, _PARSER_REGISTRY
+
+from codegraph_gen.parser.base import _PARSER_REGISTRY, BaseParser
 
 logger = logging.getLogger(__name__)
 
@@ -17,9 +18,8 @@ for _, module_name, _ in pkgutil.iter_modules([package_dir]):
         try:
             importlib.import_module(full_module_name)
         except Exception as e:
-            logger.error(
-                f"Defensive Loading: Failed to import parser module {full_module_name}: {e}",
-                exc_info=True,
+            logger.exception(
+                f"Defensive Loading: Failed to import parser module {full_module_name}: {e}"  # noqa: TRY401
             )
 
 

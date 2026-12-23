@@ -1,12 +1,14 @@
 import logging
 from pathlib import Path
+
 import tree_sitter
 import tree_sitter_javascript
 import tree_sitter_typescript
+
 from codegraph_gen.parser.base import (
-    BaseParser,
-    ASTVisitor,
     ASTParsingContext,
+    ASTVisitor,
+    BaseParser,
     register_parser,
 )
 from codegraph_gen.parser.common import VisitorMixin
@@ -85,9 +87,10 @@ class JavaScriptVisitor(VisitorMixin):
             local_bindings = {}
 
             def extract_type_from_ts_node(ts_node):
-                if ts_node.type == "type_identifier":
-                    return self.get_text(ts_node)
-                elif ts_node.type == "property_identifier":
+                if (
+                    ts_node.type == "type_identifier"
+                    or ts_node.type == "property_identifier"
+                ):
                     return self.get_text(ts_node)
                 elif ts_node.type == "nested_type_identifier":
                     for child in reversed(ts_node.children):
@@ -275,7 +278,7 @@ class JavaScriptParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

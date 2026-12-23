@@ -1,22 +1,22 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
+from typing import ClassVar
 
 from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
 
 
 class DartStrategy(LanguageResolverStrategy):
     name = "dart"
-    file_extensions = {".dart"}
-    import_search_suffixes = [".dart"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".dart"}
+    import_search_suffixes: ClassVar[list[str]] = [".dart"]
+    builtin_functions: ClassVar[set[str]] = {
         "print",
         "identical",
         "identityHashCode",
         "assert",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "dart:core",
         "dart:async",
         "dart:io",
@@ -31,7 +31,7 @@ class DartStrategy(LanguageResolverStrategy):
     }
 
     def __init__(self) -> None:
-        self._package_name_cache: dict[str, Optional[str]] = {}
+        self._package_name_cache: dict[str, str | None] = {}
 
     def extract_return_type(self, signature: str) -> str | None:
         if not signature:

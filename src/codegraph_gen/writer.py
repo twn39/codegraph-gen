@@ -26,7 +26,7 @@ class VaultWriter:
             try:
                 shutil.rmtree(path)
                 logger.info(f"Cleared directory: {path}")
-            except Exception as e:
+            except OSError as e:
                 logger.warning(f"Could not fully clear output directory {path}: {e}")
 
     def write_file(
@@ -50,8 +50,10 @@ class VaultWriter:
                             else:
                                 stats.skipped += 1
                         return False
-                except Exception:
-                    pass
+                except (OSError, UnicodeDecodeError):
+                    logger.debug(
+                        "Could not read existing file %s before overwrite", path
+                    )
             path.write_text(content, encoding="utf-8")
             if stats is not None:
                 if lock:
@@ -96,7 +98,7 @@ class VaultWriter:
                         p.unlink()
                         stats.removed += 1
                         logger.info(f"Removed obsolete node file: {p.name}")
-                    except Exception as e:
+                    except OSError as e:
                         logger.warning(
                             f"Could not remove obsolete node file {p.name}: {e}"
                         )
@@ -109,7 +111,7 @@ class VaultWriter:
                         p.unlink()
                         stats.removed += 1
                         logger.info(f"Removed obsolete component file: {p.name}")
-                    except Exception as e:
+                    except OSError as e:
                         logger.warning(
                             f"Could not remove obsolete component file {p.name}: {e}"
                         )
@@ -177,13 +179,13 @@ You MUST follow these rules when working in this codebase:
                     logger.info(
                         "Appended codegraph-gen rules to existing AGENTS.md at root"
                     )
-            except Exception as e:
+            except (OSError, UnicodeDecodeError) as e:
                 logger.warning(f"Could not read or append to existing AGENTS.md: {e}")
         else:
             try:
                 self.write_file(agents_file, agents_rule_body, stats)
                 logger.info("Created new AGENTS.md with codegraph rules at root")
-            except Exception as e:
+            except OSError as e:
                 logger.warning(f"Could not create AGENTS.md at root: {e}")
 
         logger.info(

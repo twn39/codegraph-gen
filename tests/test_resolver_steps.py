@@ -1,19 +1,19 @@
 from types import MappingProxyType
 
-from codegraph_gen.resolver_context import ResolutionContext, STOP
-from codegraph_gen.scope import FileSymbolScope
-from codegraph_gen.resolver_strategy import get_strategy_by_name
+from codegraph_gen.resolver_context import STOP, ResolutionContext
 from codegraph_gen.resolver_steps import (
     guard_builtin,
-    resolve_local_binding,
-    resolve_self_reference,
     resolve_current_class,
-    resolve_file_scope,
-    resolve_package_siblings,
     resolve_explicit_imports,
-    resolve_wildcard_imports,
+    resolve_file_scope,
     resolve_global_fallback,
+    resolve_local_binding,
+    resolve_package_siblings,
+    resolve_self_reference,
+    resolve_wildcard_imports,
 )
+from codegraph_gen.resolver_strategy import get_strategy_by_name
+from codegraph_gen.scope import FileSymbolScope
 
 
 def make_test_context(

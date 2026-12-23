@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 
-
 _DEFAULT_COMMON_BUILTIN_METHODS: frozenset[str] = frozenset(
     {
         "append",

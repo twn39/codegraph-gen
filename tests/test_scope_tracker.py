@@ -1,4 +1,5 @@
 import pytest
+
 from codegraph_gen.parser.base import ScopeTracker
 
 

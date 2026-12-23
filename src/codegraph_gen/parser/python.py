@@ -231,9 +231,11 @@ class PythonVisitor(VisitorMixin):
                 start_collecting = True
                 continue
             if start_collecting:
-                if child.type == "wildcard_import":
-                    import_items.append(child)
-                elif child.type in ("dotted_name", "aliased_import", "identifier"):
+                if child.type == "wildcard_import" or child.type in (
+                    "dotted_name",
+                    "aliased_import",
+                    "identifier",
+                ):
                     import_items.append(child)
                 elif child.type == "import_list":
                     for sub_child in child.children:
@@ -317,7 +319,7 @@ class PythonParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

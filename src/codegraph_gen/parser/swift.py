@@ -1,11 +1,14 @@
 import logging
 from pathlib import Path
+from typing import cast
+
 import tree_sitter
 import tree_sitter_swift
+
 from codegraph_gen.parser.base import (
-    BaseParser,
-    ASTVisitor,
     ASTParsingContext,
+    ASTVisitor,
+    BaseParser,
     register_parser,
 )
 from codegraph_gen.parser.common import VisitorMixin
@@ -202,7 +205,7 @@ class SwiftVisitor(VisitorMixin):
 @register_parser("swift")
 class SwiftParser(BaseParser):
     def __init__(self):
-        self.language = tree_sitter.Language(tree_sitter_swift.language())
+        self.language = tree_sitter.Language(cast(object, tree_sitter_swift.language()))
         self.parser = tree_sitter.Parser(self.language)
 
     def _get_docstring(self, node, source: bytes) -> str:
@@ -247,7 +250,7 @@ class SwiftParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

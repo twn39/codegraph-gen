@@ -1,11 +1,13 @@
 import logging
 from pathlib import Path
+
 import tree_sitter
 import tree_sitter_kotlin
+
 from codegraph_gen.parser.base import (
-    BaseParser,
-    ASTVisitor,
     ASTParsingContext,
+    ASTVisitor,
+    BaseParser,
     register_parser,
 )
 from codegraph_gen.parser.common import VisitorMixin
@@ -293,7 +295,7 @@ class KotlinParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

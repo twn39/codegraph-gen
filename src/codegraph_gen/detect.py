@@ -2,6 +2,7 @@ import fnmatch
 import logging
 import os
 from pathlib import Path
+
 from codegraph_gen.config import LANGUAGE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
@@ -69,9 +70,9 @@ def discover_files(
             rel_str == pe or rel_str.startswith(pe + "/") for pe in path_exclusions
         ):
             return True
-        if path_globs and any(fnmatch.fnmatchcase(rel_str, pat) for pat in path_globs):
-            return True
-        return False
+        return bool(
+            path_globs and any(fnmatch.fnmatchcase(rel_str, pat) for pat in path_globs)
+        )
 
     def is_path_excluded(rel_parts: tuple[str, ...], rel_str: str) -> bool:
         for part in rel_parts:
@@ -83,9 +84,9 @@ def discover_files(
             rel_str == pe or rel_str.startswith(pe + "/") for pe in path_exclusions
         ):
             return True
-        if path_globs and any(fnmatch.fnmatchcase(rel_str, pat) for pat in path_globs):
-            return True
-        return False
+        return bool(
+            path_globs and any(fnmatch.fnmatchcase(rel_str, pat) for pat in path_globs)
+        )
 
     def scan_dir(dir_path: str, rel_parts: tuple[str, ...]) -> None:
         try:
@@ -122,7 +123,7 @@ def discover_files(
                                         continue
         except PermissionError:
             logger.warning(f"Permission denied: {dir_path}")
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error scanning {dir_path}: {e}")
 
     # Determine which root directories to scan

@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import click
 
 from codegraph_gen.cli_ui import (
@@ -13,17 +14,17 @@ from codegraph_gen.cli_ui import (
     update_pipeline_progress,
 )
 from codegraph_gen.config import (
-    CodegraphConfig,
     DEFAULT_EXCLUSIONS,
     LANGUAGE_EXTENSIONS,
+    CodegraphConfig,
     load_project_config,
 )
 
 try:
-    from importlib.metadata import version
+    from importlib.metadata import PackageNotFoundError, version
 
     __version__ = version("codegraph-gen")
-except Exception:
+except PackageNotFoundError:
     __version__ = "1.7.0"
 
 
@@ -31,7 +32,6 @@ except Exception:
 @click.version_option(version=__version__, prog_name="codegraph")
 def cli():
     """codegraph - Build a Markdown knowledge graph of your codebase for AI analysis."""
-    pass
 
 
 @cli.command()
@@ -352,7 +352,7 @@ def install(platform: str):
             f"[bold green]Successfully installed /codegraph slash command to: "
             f"[underline]{skill_file}[/underline][/bold green]"
         )
-    except Exception as e:
+    except OSError as e:
         console.print(f"[bold red]Failed to write skill configuration: {e}[/bold red]")
 
 
@@ -406,7 +406,7 @@ def visualize(src_dir: Path, output: Path, open_browser: bool):
     except ImportError as e:
         console.print(f"[bold red]Error: {e}[/bold red]")
         sys.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         console.print(f"[bold red]Error generating visualization: {e}[/bold red]")
         sys.exit(1)
 

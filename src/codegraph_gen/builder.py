@@ -1,8 +1,10 @@
 import logging
 from pathlib import Path
+
 import networkx as nx
-from codegraph_gen.schema import ExtractionResult
+
 from codegraph_gen.resolver import TypeResolver
+from codegraph_gen.schema import ExtractionResult
 
 logger = logging.getLogger(__name__)
 

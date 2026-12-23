@@ -1,13 +1,14 @@
 import re
+from typing import ClassVar
 
 from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
 
 
 class KotlinStrategy(LanguageResolverStrategy):
     name = "kotlin"
-    file_extensions = {".kt", ".kts"}
-    import_search_suffixes = [".kt", ".kts"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".kt", ".kts"}
+    import_search_suffixes: ClassVar[list[str]] = [".kt", ".kts"]
+    builtin_functions: ClassVar[set[str]] = {
         "print",
         "println",
         "listOf",
@@ -31,7 +32,7 @@ class KotlinStrategy(LanguageResolverStrategy):
         "check",
         "error",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "java",
         "kotlin",
         "kotlinx",

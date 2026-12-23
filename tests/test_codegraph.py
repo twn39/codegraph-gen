@@ -1,12 +1,13 @@
 import tempfile
 from pathlib import Path
+
 import networkx as nx
 
+from codegraph_gen.builder import build_graph
+from codegraph_gen.cluster import detect_components
 from codegraph_gen.config import CodegraphConfig
 from codegraph_gen.detect import discover_files
 from codegraph_gen.parser.python import PythonParser
-from codegraph_gen.builder import build_graph
-from codegraph_gen.cluster import detect_components
 
 
 def test_config():
@@ -213,8 +214,8 @@ def test_clustering_and_exporter():
         from codegraph_gen.analyzer import analyze_graph
         from codegraph_gen.renderer import (
             MarkdownRenderer,
-            get_node_filename,
             get_component_filename,
+            get_node_filename,
         )
         from codegraph_gen.writer import VaultWriter
 
@@ -352,8 +353,8 @@ def duplicate_func():
 
 
 def test_engine_pipeline_and_callbacks():
-    from codegraph_gen.engine import CodegraphEngine, PipelineStage
     from codegraph_gen.config import CodegraphConfig
+    from codegraph_gen.engine import CodegraphEngine, PipelineStage
 
     with tempfile.TemporaryDirectory() as tmpdir:
         workspace = Path(tmpdir).resolve()
@@ -419,10 +420,10 @@ def test_weighted_louvain_containment():
     G.add_edge("file_a.py::func_a", "file_b.py::func_d", relation="calls")
     G.add_edge("file_a.py::func_a", "file_b.py::func_e", relation="calls")
 
-    components, cohesion, names = detect_components(G)
+    components, _cohesion, _names = detect_components(G)
 
     comp_a = None
-    for cid, members in components.items():
+    for members in components.values():
         if "file_a.py" in members:
             comp_a = members
             break
@@ -480,8 +481,8 @@ void print_point(struct Point p) {
 
 
 def test_cpp_parser_and_resolution():
-    from codegraph_gen.parser.cpp import CppParser
     from codegraph_gen.builder import build_graph
+    from codegraph_gen.parser.cpp import CppParser
 
     with tempfile.TemporaryDirectory() as tmpdir:
         workspace = Path(tmpdir).resolve()
@@ -549,9 +550,10 @@ int main() {
 
 def test_incremental_caching_and_parallel_pipeline():
     import json
-    from codegraph_gen.engine import CodegraphEngine
-    from codegraph_gen.config import CodegraphConfig
     import time
+
+    from codegraph_gen.config import CodegraphConfig
+    from codegraph_gen.engine import CodegraphEngine
 
     with tempfile.TemporaryDirectory() as tmpdir:
         workspace = Path(tmpdir).resolve()
@@ -646,7 +648,8 @@ def test_incremental_caching_and_parallel_pipeline():
 def test_ast_visitor_caching_and_pruning():
     import tree_sitter
     import tree_sitter_python
-    from codegraph_gen.parser.base import ASTVisitor, ASTParsingContext
+
+    from codegraph_gen.parser.base import ASTParsingContext, ASTVisitor
     from codegraph_gen.schema import ExtractionResult
 
     code = b"""
@@ -696,20 +699,18 @@ class TargetClass:
             self.end_point = (0, 0)
 
     # Test safety name routing
-    mock_result = ExtractionResult()
-    ctx2 = ASTParsingContext(b"", "mock.py", mock_result)
-    visitor2 = DummyVisitor(ctx2)
-
     called_with = []
 
-    def visit_some_dotted_name(node):
-        called_with.append("dotted")
+    class SafetyVisitor(DummyVisitor):
+        def visit_some_dotted_name(self, node):
+            called_with.append("dotted")
 
-    def visit_some_hyphenated_name(node):
-        called_with.append("hyphenated")
+        def visit_some_hyphenated_name(self, node):
+            called_with.append("hyphenated")
 
-    setattr(visitor2, "visit_some_dotted_name", visit_some_dotted_name)
-    setattr(visitor2, "visit_some_hyphenated_name", visit_some_hyphenated_name)
+    mock_result = ExtractionResult()
+    ctx2 = ASTParsingContext(b"", "mock.py", mock_result)
+    visitor2 = SafetyVisitor(ctx2)
 
     node_dot = MockNode("some.dotted.name")
     node_hyphen = MockNode("some-hyphenated-name")
@@ -723,7 +724,8 @@ class TargetClass:
 
 def test_cli_version():
     from click.testing import CliRunner
-    from codegraph_gen.__main__ import cli, __version__
+
+    from codegraph_gen.__main__ import __version__, cli
 
     runner = CliRunner()
     result = runner.invoke(cli, ["--version"])
@@ -734,6 +736,7 @@ def test_cli_version():
 
 def test_cli_install(monkeypatch):
     from click.testing import CliRunner
+
     from codegraph_gen.__main__ import cli
 
     with tempfile.TemporaryDirectory() as tmpdir:

@@ -10,7 +10,6 @@ from codegraph_gen.builder import build_graph
 from codegraph_gen.parser import get_parser
 from codegraph_gen.paths_util import is_test_path
 
-
 FIXTURES: dict[str, tuple[str, str, set[str], set[str]]] = {
     # lang: (filename, source, expected_labels, expected_relation_subset)
     "python": (

@@ -2,8 +2,9 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Optional
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, ValidationError
+
 from codegraph_gen.schema import ExtractionResult
 
 logger = logging.getLogger(__name__)
@@ -68,13 +69,13 @@ class CacheEntry(BaseModel):
     size: int
     hash: str
     result: ExtractionResult
-    mtime_ns: Optional[int] = None
+    mtime_ns: int | None = None
 
 
 class ProjectConfig(BaseModel):
     """Schema for the .codegraphrc project-level configuration file."""
 
-    include: Optional[list[str]] = None
+    include: list[str] | None = None
     """Subdirectory whitelist (relative to workspace root). None = scan entire workspace."""
 
     exclude: list[str] = []
@@ -83,10 +84,10 @@ class ProjectConfig(BaseModel):
     output: str = ".codegraph"
     """Output directory path (relative to workspace root)."""
 
-    languages: Optional[list[str]] = None
+    languages: list[str] | None = None
     """Language whitelist. None = all supported languages."""
 
-    workers: Optional[int] = None
+    workers: int | None = None
     """Number of parallel worker processes. None = use CPU count."""
 
     cache: bool = True
@@ -98,16 +99,16 @@ class ProjectConfig(BaseModel):
     component_naming: str = "hybrid"
     """Component name strategy: hybrid | package | symbol."""
 
-    min_resolve_rate: Optional[float] = None
+    min_resolve_rate: float | None = None
     """CI gate: fail build if overall edge resolve rate is below this (0.0–1.0)."""
 
-    max_unresolved_edges: Optional[int] = None
+    max_unresolved_edges: int | None = None
     """CI gate: fail build if overall unresolved edge count exceeds this."""
 
-    min_internal_resolve_rate: Optional[float] = None
+    min_internal_resolve_rate: float | None = None
     """CI gate: fail if *internal* edge resolve rate is below this (0.0–1.0)."""
 
-    max_internal_unresolved_edges: Optional[int] = None
+    max_internal_unresolved_edges: int | None = None
     """CI gate: fail if unresolved *internal* edge count exceeds this."""
 
     strict: bool = False
@@ -117,7 +118,7 @@ class ProjectConfig(BaseModel):
     """Language for AGENT_PROMPT / AI insights guidance: en | zh."""
 
 
-def load_project_config(workspace_dir: Path) -> Optional[ProjectConfig]:
+def load_project_config(workspace_dir: Path) -> ProjectConfig | None:
     """
     Loads .codegraphrc from the workspace root directory.
     Returns None (silently) if the file does not exist.
@@ -136,7 +137,7 @@ def load_project_config(workspace_dir: Path) -> Optional[ProjectConfig]:
         logger.warning(
             f"{PROJECT_CONFIG_FILE}: JSON parse error — {e}. Using defaults."
         )
-    except Exception as e:
+    except (OSError, ValidationError) as e:
         logger.warning(f"{PROJECT_CONFIG_FILE}: Failed to load — {e}. Using defaults.")
     return None
 
@@ -150,7 +151,7 @@ class CodegraphConfig(BaseModel):
     languages: set[str] = Field(default_factory=lambda: set(LANGUAGE_EXTENSIONS.keys()))
     max_workers: int = Field(default_factory=lambda: os.cpu_count() or 4)
     use_cache: bool = Field(default=True)
-    include_dirs: Optional[list[Path]] = Field(default=None)
+    include_dirs: list[Path] | None = Field(default=None)
     """Absolute paths of subdirectories to scan. None = scan entire workspace_dir."""
     export_json: bool = Field(default=True)
     """Write graph.json machine-readable export alongside the Markdown vault."""
@@ -158,13 +159,13 @@ class CodegraphConfig(BaseModel):
     """Exclude test-path nodes from Louvain seed graph."""
     component_naming: str = Field(default="hybrid")
     """hybrid | package | symbol component naming strategy."""
-    min_resolve_rate: Optional[float] = Field(default=None)
+    min_resolve_rate: float | None = Field(default=None)
     """If set, pipeline raises when overall resolve_rate is below this threshold."""
-    max_unresolved_edges: Optional[int] = Field(default=None)
+    max_unresolved_edges: int | None = Field(default=None)
     """If set, pipeline raises when overall unresolved edges exceed this count."""
-    min_internal_resolve_rate: Optional[float] = Field(default=None)
+    min_internal_resolve_rate: float | None = Field(default=None)
     """If set, pipeline raises when internal_resolve_rate is below this threshold."""
-    max_internal_unresolved_edges: Optional[int] = Field(default=None)
+    max_internal_unresolved_edges: int | None = Field(default=None)
     """If set, pipeline raises when unresolved internal edges exceed this count."""
     strict: bool = Field(default=False)
     """If true, pipeline raises when any file fails to parse."""

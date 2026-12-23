@@ -1,12 +1,14 @@
-from abc import ABC, abstractmethod
 import logging
+from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+
 import tree_sitter
+
 from codegraph_gen.schema import (
-    NodeSchema,
     EdgeSchema,
     ExtractionResult,
+    NodeSchema,
     SymbolCollector,
 )
 
@@ -19,7 +21,6 @@ class BaseParser(ABC):
     @abstractmethod
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         """Parses a file and extracts symbols (nodes) and relations (edges)."""
-        pass
 
 
 _PARSER_REGISTRY: dict[str, type[BaseParser]] = {}
@@ -51,7 +52,7 @@ class ScopeTracker:
             raise IndexError("Cannot pop the root scope")
         return self._stack.pop()
 
-    def __enter__(self) -> "ScopeTracker":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -119,7 +120,7 @@ class ASTVisitor:
         self.collector = ctx.collector
         self.scope = ctx.scope
 
-        setattr(self.handler, "traverser", self)
+        self.handler.traverser = self
 
     def add_node(self, node: NodeSchema) -> None:
         self.ctx.add_node(node)
@@ -147,10 +148,9 @@ class ASTVisitor:
 
         try:
             visitor(node)
-        except Exception as e:
-            logger.error(
-                f"Error visiting node of type {node.type} at line {node.start_point[0] + 1}: {e}",
-                exc_info=True,
+        except Exception:
+            logger.exception(
+                f"Error visiting node of type {node.type} at line {node.start_point[0] + 1}"
             )
 
     def generic_visit(self, node: tree_sitter.Node) -> None:

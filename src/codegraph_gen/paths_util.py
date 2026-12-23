@@ -47,7 +47,7 @@ def is_test_path(path: str) -> bool:
         return True
     name = Path(normalized).name
     lower = name.lower()
-    if lower.startswith("test_") or lower.startswith("test-"):
+    if lower.startswith(("test_", "test-")):
         return True
     return any(
         name.endswith(suf) or lower.endswith(suf.lower()) for suf in _TEST_FILE_SUFFIXES

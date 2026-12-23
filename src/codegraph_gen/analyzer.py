@@ -119,7 +119,7 @@ def find_import_cycles(G: nx.DiGraph) -> list[list[str]]:
         cycles = list(nx.simple_cycles(file_subgraph))
         cycles.sort(key=len)
         return cycles
-    except Exception as e:
+    except nx.NetworkXError as e:
         logger.error(f"Error finding import cycles: {e}")
         return []
 
@@ -166,7 +166,7 @@ def find_call_cycles(G: nx.DiGraph, max_cycles: int = 20) -> list[list[str]]:
                 break
         cycles.sort(key=len)
         return cycles
-    except Exception as e:
+    except nx.NetworkXError as e:
         logger.error(f"Error finding call cycles: {e}")
         return []
 

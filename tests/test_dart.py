@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from codegraph_gen.parser import get_parser
 from codegraph_gen.resolver_strategy.dart import DartStrategy
 

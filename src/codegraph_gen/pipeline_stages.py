@@ -9,11 +9,12 @@ Follows modern architectural design principles:
 from __future__ import annotations
 
 import concurrent.futures
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
 
 import networkx as nx
 from pydantic import BaseModel, ConfigDict
@@ -94,12 +95,12 @@ class PipelineResult(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     graph: nx.DiGraph
-    files: List[Tuple[Path, str]]
-    components: Dict[int, List[str]]
-    cohesion_scores: Dict[int, float]
-    component_names: Dict[int, str]
+    files: list[tuple[Path, str]]
+    components: dict[int, list[str]]
+    cohesion_scores: dict[int, float]
+    component_names: dict[int, str]
     analysis: AnalysisResult
-    parse_errors: List[str] = []
+    parse_errors: list[str] = []
     render_stats: RenderStats | None = None
     write_stats: VaultWriteStats | None = None
     reused_snapshot: bool = False
@@ -110,7 +111,7 @@ class PipelineContext:
     """Mutable context state passed between pipeline execution stages."""
 
     config: CodegraphConfig
-    progress_callback: Optional[ProgressCallback] = None
+    progress_callback: ProgressCallback | None = None
 
     files: list[tuple[Path, str]] = field(default_factory=list)
     extractions: list[ExtractionResult] = field(default_factory=list)
@@ -160,13 +161,13 @@ def _get_worker_parser(lang: str) -> Any:
 
 def _parse_file_worker(
     file_path: Path, lang: str, workspace_dir: Path
-) -> tuple[Path, Optional[ExtractionResult], Optional[str]]:
+) -> tuple[Path, ExtractionResult | None, str | None]:
     """Worker function for single-file parallel parsing."""
     try:
         parser = _get_worker_parser(lang)
         result = parser.parse_file(file_path, workspace_dir)
         return file_path, result, None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         import traceback
 
         err_msg = f"{e}\n{traceback.format_exc()}"
@@ -176,9 +177,7 @@ def _parse_file_worker(
 def _parse_chunk_worker(
     chunk: list[tuple[Path, str, str, float, int, str, int]],
     workspace_dir: Path,
-) -> list[
-    tuple[Path, str, float, int, str, int, Optional[ExtractionResult], Optional[str]]
-]:
+) -> list[tuple[Path, str, float, int, str, int, ExtractionResult | None, str | None]]:
     """Worker function for chunked parallel file parsing."""
     results = []
     for file_path, lang, rel_path, mtime, size, file_hash, mtime_ns in chunk:
@@ -188,7 +187,7 @@ def _parse_chunk_worker(
             results.append(
                 (file_path, rel_path, mtime, size, file_hash, mtime_ns, res, None)
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             import traceback
 
             err_msg = f"{e}\n{traceback.format_exc()}"
@@ -222,7 +221,7 @@ def parse_files_with_cache(
     config: CodegraphConfig,
     files: list[tuple[Path, str]],
     cache_path: Path,
-    progress_callback: Optional[ProgressCallback] = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> tuple[list[ExtractionResult], set[str], dict[str, CacheEntry], list[str]]:
     """Parses source files with caching and parallel worker pools."""
     total_files = len(files)
@@ -277,7 +276,7 @@ def parse_files_with_cache(
             files_to_parse.append(
                 (file_path, lang, rel_path, mtime, size, file_hash, mtime_ns)
             )
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error accessing file metadata for {file_path}: {e}")
             dirty_files.add(rel_path)
             files_to_parse.append((file_path, lang, rel_path, 0.0, 0, "", 0))
@@ -391,7 +390,7 @@ def parse_files_with_cache(
                         result=result,
                         mtime_ns=mtime_ns,
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 msg = f"{rel_path}: {e}"
                 parse_errors.append(msg)
                 logger.error(f"Error parsing file {file_path}: {e}")
@@ -700,7 +699,7 @@ def _load_preserved_ai_insights(output_dir: Path) -> str | None:
             insights_text = "\n".join(lines).strip()
             if insights_text:
                 return insights_text
-    except Exception as e:
+    except OSError as e:
         logger.warning(
             f"Could not read existing README.md to preserve AI insights: {e}"
         )
@@ -775,7 +774,7 @@ def _export_json_if_enabled(
         )
         write_graph_json(config.absolute_output_dir / "graph.json", payload)
         logger.info("Wrote graph.json export.")
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.warning(f"Could not write graph.json: {e}")
 
 
@@ -791,7 +790,7 @@ def _save_cache_and_signatures(
         save_cache_entries(cache_path, new_cache_entries)
         sig_path = config.absolute_output_dir / SIGNATURE_STORE_NAME
         save_signature_store(sig_path, new_sigs)
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.warning(f"Could not save cache: {e}")
 
 
@@ -863,7 +862,7 @@ def run_stage_write(
                 component_names=ctx.component_names,
                 analysis=ctx.analysis,
             )
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.warning("Could not write pipeline snapshot: %s", e)
 
     notify(ctx, PipelineStage.COMPLETED)

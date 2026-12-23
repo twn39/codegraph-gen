@@ -1,4 +1,5 @@
 from pathlib import Path
+
 import networkx as nx
 
 from codegraph_gen.analyzer import AnalysisResult, ResolutionStats

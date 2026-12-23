@@ -1,11 +1,13 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
 
 
 class GoStrategy(LanguageResolverStrategy):
     name = "go"
-    file_extensions = {".go"}
-    import_search_suffixes = [".go"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".go"}
+    import_search_suffixes: ClassVar[list[str]] = [".go"]
+    builtin_functions: ClassVar[set[str]] = {
         "print",
         "println",
         "panic",
@@ -22,7 +24,7 @@ class GoStrategy(LanguageResolverStrategy):
         "imag",
         "close",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "fmt",
         "sync",
         "context",

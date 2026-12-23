@@ -23,10 +23,10 @@ that was previously embedded inside ``TypeResolver.resolve_symbol()``.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-from codegraph_gen.resolver_context import ResolutionContext, STOP, _StopResolution
+from codegraph_gen.resolver_context import STOP, ResolutionContext, _StopResolution
 
 logger = logging.getLogger(__name__)
 
@@ -200,9 +200,7 @@ def _find_method_on_class(
         )
         if parent_class_name in {class_label, type_norm, short_type, receiver_type}:
             return nid
-        if parent_class_name.endswith(f".{short_type}") or parent_class_name.endswith(
-            f".{class_label}"
-        ):
+        if parent_class_name.endswith((f".{short_type}", f".{class_label}")):
             return nid
     return None
 

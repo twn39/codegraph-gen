@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import (
     LanguageResolverStrategy,
     extract_arrow_return_type,
@@ -6,9 +8,9 @@ from codegraph_gen.resolver_strategy.base import (
 
 class PythonStrategy(LanguageResolverStrategy):
     name = "python"
-    file_extensions = {".py"}
-    import_search_suffixes = [".py"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".py"}
+    import_search_suffixes: ClassVar[list[str]] = [".py"]
+    builtin_functions: ClassVar[set[str]] = {
         "print",
         "len",
         "range",
@@ -39,7 +41,7 @@ class PythonStrategy(LanguageResolverStrategy):
         "hash",
         "input",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "os",
         "sys",
         "json",

@@ -1,6 +1,7 @@
 import functools
 import re
 from pathlib import Path
+
 import networkx as nx
 
 from codegraph_gen.analyzer import AnalysisResult
@@ -37,16 +38,22 @@ class MarkdownRenderer:
             return ""
         res = analysis.resolution
         lines = [
-            f"- Edge resolution: {res.resolved}/{res.attempted} "
-            f"({100.0 * res.resolve_rate:.1f}%)",
+            (
+                f"- Edge resolution: {res.resolved}/{res.attempted} "
+                f"({100.0 * res.resolve_rate:.1f}%)"
+            ),
             f"- Unresolved edges: {res.unresolved}",
-            f"- Internal resolution: {res.internal_resolved}/{res.internal_attempted} "
-            f"({100.0 * res.internal_resolve_rate:.1f}%), "
-            f"internal_unresolved={res.internal_unresolved}",
-            f"- Unresolved by category: external={res.category_unresolved('external')}, "
-            f"builtin={res.category_unresolved('builtin')}, "
-            f"attribute={res.category_unresolved('attribute')}, "
-            f"internal={res.category_unresolved('internal')}",
+            (
+                f"- Internal resolution: {res.internal_resolved}/{res.internal_attempted} "
+                f"({100.0 * res.internal_resolve_rate:.1f}%), "
+                f"internal_unresolved={res.internal_unresolved}"
+            ),
+            (
+                f"- Unresolved by category: external={res.category_unresolved('external')}, "
+                f"builtin={res.category_unresolved('builtin')}, "
+                f"attribute={res.category_unresolved('attribute')}, "
+                f"internal={res.category_unresolved('internal')}"
+            ),
         ]
         if analysis.call_cycles:
             lines.append(
@@ -358,12 +365,16 @@ class MarkdownRenderer:
             readme_lines += [
                 f"- **Edge Resolution:** {res.resolved}/{res.attempted} resolved ({rate_pct:.1f}%)",
                 f"- **Unresolved Edges:** {res.unresolved}",
-                f"- **Internal Resolution:** {res.internal_resolved}/{res.internal_attempted} "
-                f"({int_pct:.1f}%), internal unresolved={res.internal_unresolved}",
-                f"- **Unresolved by Category:** external={res.category_unresolved('external')}, "
-                f"builtin={res.category_unresolved('builtin')}, "
-                f"attribute={res.category_unresolved('attribute')}, "
-                f"internal={res.category_unresolved('internal')}",
+                (
+                    f"- **Internal Resolution:** {res.internal_resolved}/{res.internal_attempted} "
+                    f"({int_pct:.1f}%), internal unresolved={res.internal_unresolved}"
+                ),
+                (
+                    f"- **Unresolved by Category:** external={res.category_unresolved('external')}, "
+                    f"builtin={res.category_unresolved('builtin')}, "
+                    f"attribute={res.category_unresolved('attribute')}, "
+                    f"internal={res.category_unresolved('internal')}"
+                ),
             ]
 
         if analysis.metrics.get("relation_counts"):
@@ -423,8 +434,10 @@ class MarkdownRenderer:
             readme_lines += [
                 "",
                 "## Unresolved Edge Samples",
-                "Representative edges that could not be bound to a graph symbol, "
-                "classified as internal / external / builtin / attribute:",
+                (
+                    "Representative edges that could not be bound to a graph symbol, "
+                    "classified as internal / external / builtin / attribute:"
+                ),
                 "",
                 "| Category | Relation | Source | Target |",
                 "|---|---|---|---|",

@@ -1,11 +1,21 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
 
 
 class CStrategy(LanguageResolverStrategy):
     name = "c"
-    file_extensions = {".c", ".h"}
-    import_search_suffixes = [".h", ".hpp", ".hxx", ".c", ".cpp", ".cc", ".cxx"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".c", ".h"}
+    import_search_suffixes: ClassVar[list[str]] = [
+        ".h",
+        ".hpp",
+        ".hxx",
+        ".c",
+        ".cpp",
+        ".cc",
+        ".cxx",
+    ]
+    builtin_functions: ClassVar[set[str]] = {
         "printf",
         "scanf",
         "malloc",
@@ -63,8 +73,8 @@ class CStrategy(LanguageResolverStrategy):
 
 class CppStrategy(CStrategy):
     name = "cpp"
-    file_extensions = {".cpp", ".cc", ".cxx", ".hpp", ".hxx"}
-    builtin_functions = CStrategy.builtin_functions | {
+    file_extensions: ClassVar[set[str]] = {".cpp", ".cc", ".cxx", ".hpp", ".hxx"}
+    builtin_functions: ClassVar[set[str]] = CStrategy.builtin_functions | {
         "cout",
         "cin",
         "endl",
@@ -79,6 +89,6 @@ class CppStrategy(CStrategy):
         "make_unique",
         "move",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "std",
     }

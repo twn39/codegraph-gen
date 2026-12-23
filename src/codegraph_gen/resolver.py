@@ -2,16 +2,18 @@ import logging
 from collections import deque
 from pathlib import Path
 from types import MappingProxyType
+
 import networkx as nx
-from codegraph_gen.schema import ExtractionResult
-from codegraph_gen.resolver_strategy import (
-    get_strategy_for_file,
-    get_strategy_by_name,
-    LanguageResolverStrategy,
-)
-from codegraph_gen.scope import FileSymbolScope
+
 from codegraph_gen.resolver_context import ResolutionContext, _StopResolution
 from codegraph_gen.resolver_steps import DEFAULT_RESOLVER_CHAIN, ResolverFn
+from codegraph_gen.resolver_strategy import (
+    LanguageResolverStrategy,
+    get_strategy_by_name,
+    get_strategy_for_file,
+)
+from codegraph_gen.schema import ExtractionResult
+from codegraph_gen.scope import FileSymbolScope
 
 logger = logging.getLogger(__name__)
 
@@ -340,8 +342,12 @@ class TypeResolver:
                     check_path = rel_path + suff
                     if check_path in self.node_ids:
                         return check_path
-            except Exception:
-                pass
+            except (OSError, ValueError):
+                logger.debug(
+                    "Could not resolve relative import target %s from %s",
+                    target,
+                    source_file,
+                )
 
             target_name = Path(target).name
             hits = self.file_nodes_by_name.get(target_name)
@@ -362,7 +368,7 @@ class TypeResolver:
             suffix_slash = "/" + cand_normalized
             suffix_bslash = "\\" + cand_normalized
             for norm_nid, orig_nid in self.file_nodes_normalized.items():
-                if norm_nid.endswith(suffix_slash) or norm_nid.endswith(suffix_bslash):
+                if norm_nid.endswith((suffix_slash, suffix_bslash)):
                     return orig_nid
 
         return None

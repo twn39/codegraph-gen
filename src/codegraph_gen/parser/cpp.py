@@ -1,10 +1,12 @@
 import logging
 from pathlib import Path
+
 import tree_sitter
+
 from codegraph_gen.parser.base import (
-    BaseParser,
-    ASTVisitor,
     ASTParsingContext,
+    ASTVisitor,
+    BaseParser,
     register_parser,
 )
 from codegraph_gen.parser.common import VisitorMixin
@@ -178,30 +180,31 @@ class CCppVisitor(VisitorMixin):
 
 class CCppParser(BaseParser):
     def __init__(self, lang_module):
-        self.language = tree_sitter.Language(lang_module.language())
+        lang_ptr: object = lang_module.language()
+        self.language = tree_sitter.Language(lang_ptr)
         self.parser = tree_sitter.Parser(self.language)
 
     def _get_declarator_name(self, node, source: bytes) -> str:
         if not node:
             return ""
-        if node.type in ("identifier", "field_identifier", "destructor_name"):
+        if node.type in (
+            "identifier",
+            "field_identifier",
+            "destructor_name",
+        ) or node.type in ("qualified_identifier", "operator_name"):
             return source[node.start_byte : node.end_byte].decode(
                 "utf-8", errors="replace"
             )
-        elif node.type in ("qualified_identifier", "operator_name"):
-            return source[node.start_byte : node.end_byte].decode(
-                "utf-8", errors="replace"
+        elif (
+            node.type
+            in (
+                "pointer_declarator",
+                "reference_declarator",
+                "parenthesized_declarator",
+                "array_declarator",
             )
-        elif node.type in (
-            "pointer_declarator",
-            "reference_declarator",
-            "parenthesized_declarator",
-            "array_declarator",
+            or node.type == "function_declarator"
         ):
-            decl = node.child_by_field_name("declarator")
-            if decl:
-                return self._get_declarator_name(decl, source)
-        elif node.type == "function_declarator":
             decl = node.child_by_field_name("declarator")
             if decl:
                 return self._get_declarator_name(decl, source)
@@ -252,7 +255,7 @@ class CCppParser(BaseParser):
     def parse_file(self, file_path: Path, workspace_dir: Path) -> ExtractionResult:
         try:
             source = file_path.read_bytes()
-        except Exception as e:
+        except OSError as e:
             logger.error(f"Error reading file {file_path}: {e}")
             return ExtractionResult()
 

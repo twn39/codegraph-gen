@@ -1,11 +1,12 @@
 from typing import Any, cast
+
 from codegraph_gen.parser.base import (
     ASTParsingContext,
     ASTVisitor,
-    get_node_text,
     get_line_range,
+    get_node_text,
 )
-from codegraph_gen.schema import ExtractionResult, NodeSchema, EdgeSchema
+from codegraph_gen.schema import EdgeSchema, ExtractionResult, NodeSchema
 
 
 def test_ast_parsing_context():

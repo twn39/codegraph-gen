@@ -1,9 +1,9 @@
 import tempfile
 from pathlib import Path
 
-from codegraph_gen.parser.python import PythonParser
-from codegraph_gen.parser.go import GoParser
 from codegraph_gen.builder import build_graph
+from codegraph_gen.parser.go import GoParser
+from codegraph_gen.parser.python import PythonParser
 
 
 def test_name_isolation_and_aliases():

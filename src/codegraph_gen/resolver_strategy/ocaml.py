@@ -1,11 +1,13 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
 
 
 class OCamlStrategy(LanguageResolverStrategy):
     name = "ocaml"
-    file_extensions = {".ml", ".mli"}
-    import_search_suffixes = [".ml", ".mli"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".ml", ".mli"}
+    import_search_suffixes: ClassVar[list[str]] = [".ml", ".mli"]
+    builtin_functions: ClassVar[set[str]] = {
         "print_string",
         "print_endline",
         "print_int",
@@ -24,7 +26,7 @@ class OCamlStrategy(LanguageResolverStrategy):
         "failwith",
         "invalid_arg",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "List",
         "Array",
         "String",

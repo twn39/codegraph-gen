@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self, cast, final
 
 from codegraph_gen.scope import FileSymbolScope
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
+@final
 class _StopResolution:
     """
     Singleton sentinel returned by a resolver function to signal that
@@ -40,12 +41,12 @@ class _StopResolution:
     next step."  Returning ``STOP`` means "I handled this decisively; abort."
     """
 
-    _instance: "_StopResolution | None" = None
+    _instance: _StopResolution | None = None
 
-    def __new__(cls) -> "_StopResolution":
+    def __new__(cls) -> Self:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
-        return cls._instance
+        return cast(Self, cls._instance)
 
     def __repr__(self) -> str:
         return "STOP"
@@ -96,7 +97,7 @@ class ResolutionContext:
     """Everything after the first '.' in the normalised callee, or ''."""
 
     # ── language strategy ──────────────────────────────────────────────────
-    strategy: "LanguageResolverStrategy"
+    strategy: LanguageResolverStrategy
     """Language-specific resolver strategy for the caller's file."""
 
     # ── scope information ──────────────────────────────────────────────────

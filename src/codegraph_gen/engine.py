@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 from codegraph_gen.config import CacheEntry, CodegraphConfig
 from codegraph_gen.detect import discover_files
@@ -48,7 +47,7 @@ __all__ = [
 class CodegraphEngine:
     """Coordinates execution of the end-to-end knowledge graph pipeline."""
 
-    def __init__(self, writer: Optional[VaultWriter] = None):
+    def __init__(self, writer: VaultWriter | None = None):
         self.writer = writer if writer is not None else VaultWriter()
 
     def _parse_with_cache(
@@ -56,14 +55,14 @@ class CodegraphEngine:
         config: CodegraphConfig,
         files: list[tuple[Path, str]],
         cache_path: Path,
-        progress_callback: Optional[ProgressCallback] = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> tuple[list[ExtractionResult], set[str], dict[str, CacheEntry], list[str]]:
         return parse_files_with_cache(config, files, cache_path, progress_callback)
 
     def run_pipeline(
         self,
         config: CodegraphConfig,
-        progress_callback: Optional[ProgressCallback] = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> PipelineResult:
         """Run the full codegraph generation pipeline as ordered stages."""
         logger.info("Starting codegraph engine pipeline...")

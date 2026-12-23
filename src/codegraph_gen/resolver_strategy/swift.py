@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from codegraph_gen.resolver_strategy.base import (
     LanguageResolverStrategy,
     extract_arrow_return_type,
@@ -6,9 +8,9 @@ from codegraph_gen.resolver_strategy.base import (
 
 class SwiftStrategy(LanguageResolverStrategy):
     name = "swift"
-    file_extensions = {".swift"}
-    import_search_suffixes = [".swift"]
-    builtin_functions = {
+    file_extensions: ClassVar[set[str]] = {".swift"}
+    import_search_suffixes: ClassVar[list[str]] = [".swift"]
+    builtin_functions: ClassVar[set[str]] = {
         "print",
         "min",
         "max",
@@ -18,7 +20,7 @@ class SwiftStrategy(LanguageResolverStrategy):
         "precondition",
         "assert",
     }
-    stdlib_modules = {
+    stdlib_modules: ClassVar[set[str]] = {
         "Foundation",
         "UIKit",
         "AppKit",

@@ -113,6 +113,7 @@ def test_contains_edge_stats_count():
         ],
     )
     import networkx as nx
+
     from codegraph_gen.resolver import TypeResolver
 
     G = nx.DiGraph()

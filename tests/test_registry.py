@@ -1,11 +1,13 @@
 import logging
 from pathlib import Path
+
 import pytest
+
 from codegraph_gen.parser import get_parser
 from codegraph_gen.parser.base import (
-    register_parser,
-    BaseParser,
     _PARSER_REGISTRY,
+    BaseParser,
+    register_parser,
 )
 from codegraph_gen.schema import (
     ExtractionResult,
@@ -13,14 +15,14 @@ from codegraph_gen.schema import (
 
 
 def test_registry_lookups():
-    from codegraph_gen.parser.python import PythonParser
-    from codegraph_gen.parser.javascript import JavaScriptParser
+    from codegraph_gen.parser.cpp import CParser, CppParser
     from codegraph_gen.parser.go import GoParser
+    from codegraph_gen.parser.javascript import JavaScriptParser
+    from codegraph_gen.parser.kotlin import KotlinParser
+    from codegraph_gen.parser.ocaml import OCamlParser
+    from codegraph_gen.parser.python import PythonParser
     from codegraph_gen.parser.rust import RustParser
     from codegraph_gen.parser.swift import SwiftParser
-    from codegraph_gen.parser.kotlin import KotlinParser
-    from codegraph_gen.parser.cpp import CParser, CppParser
-    from codegraph_gen.parser.ocaml import OCamlParser
 
     assert isinstance(get_parser("python"), PythonParser)
     assert isinstance(get_parser("javascript"), JavaScriptParser)
@@ -65,10 +67,11 @@ def test_defensive_loading_safety(caplog):
 
         # Trigger scanning logic by reloading the parser package
         import importlib
-        import codegraph_gen.parser
 
         # Remove sys.modules caching for this bad module to ensure it tries to load
         import sys
+
+        import codegraph_gen.parser
 
         if "codegraph_gen.parser.bad_test_parser" in sys.modules:
             del sys.modules["codegraph_gen.parser.bad_test_parser"]

@@ -15,9 +15,7 @@ def _node_is_test(G: nx.DiGraph, nid: str) -> bool:
     sf = data.get("source_file") or ""
     if is_test_path(sf):
         return True
-    if data.get("type") == "file" and is_test_path(nid):
-        return True
-    return False
+    return bool(data.get("type") == "file" and is_test_path(nid))
 
 
 def _prefer_production_central(G: nx.DiGraph, members: list[str]) -> str:
@@ -31,7 +29,7 @@ def _prefer_production_central(G: nx.DiGraph, members: list[str]) -> str:
         # Prefer: production symbols > production files > tests; higher degree first
         return (is_test, is_file, -degrees.get(n, 0), n)
 
-    return sorted(members, key=sort_key)[0]
+    return min(members, key=sort_key)
 
 
 def _package_hint(G: nx.DiGraph, members: list[str]) -> str:
@@ -151,7 +149,7 @@ def detect_components(
             U.add_edge(u, v, weight=weight)
 
     communities = list(louvain_communities(U, weight="weight", threshold=1e-4, seed=42))
-    communities.sort(key=lambda s: (-len(s), sorted(list(s))))
+    communities.sort(key=lambda s: (-len(s), sorted(s)))
 
     components: dict[int, list[str]] = {}
     cohesion_scores: dict[int, float] = {}

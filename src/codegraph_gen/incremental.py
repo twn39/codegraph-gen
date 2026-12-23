@@ -42,7 +42,7 @@ def get_file_hash(path: Path) -> str:
             for chunk in iter(lambda: f.read(65536), b""):
                 hasher.update(chunk)
         return hasher.hexdigest()
-    except Exception as e:
+    except OSError as e:
         logger.warning(f"Could not hash file {path}: {e}")
         return ""
 
@@ -57,7 +57,7 @@ def load_cache_entries(cache_path: Path) -> dict[str, CacheEntry]:
         if raw_bytes:
             cache_entries = _CACHE_ADAPTER.validate_json(raw_bytes)
             logger.info(f"Loaded {len(cache_entries)} cache entries.")
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning(f"Could not load cache with fast adapter, trying fallback: {e}")
         try:
             with open(cache_path, "r", encoding="utf-8") as f:
@@ -65,7 +65,7 @@ def load_cache_entries(cache_path: Path) -> dict[str, CacheEntry]:
                 for k, v in cache_data.items():
                     cache_entries[k] = CacheEntry(**v)
             logger.info(f"Loaded {len(cache_entries)} cache entries via fallback.")
-        except Exception as e2:
+        except (OSError, ValueError, TypeError, AttributeError) as e2:
             logger.warning(f"Could not load cache: {e2}")
     return cache_entries
 
@@ -127,7 +127,7 @@ def load_signature_store(path: Path) -> dict[str, str]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return {str(k): str(v) for k, v in data.items()}
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning("Could not load signature store %s: %s", path, e)
     return {}
 
@@ -270,7 +270,7 @@ def load_pipeline_snapshot(
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:
+    except (OSError, ValueError) as e:
         logger.warning("Could not read pipeline snapshot %s: %s", path, e)
         return None
 
@@ -320,6 +320,6 @@ def load_pipeline_snapshot(
             component_names=component_names,
             analysis=analysis,
         )
-    except Exception as e:
+    except (KeyError, TypeError, ValueError, AttributeError, nx.NetworkXError) as e:
         logger.warning("Failed to restore pipeline snapshot: %s", e)
         return None

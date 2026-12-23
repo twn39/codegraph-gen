@@ -189,18 +189,18 @@ def _build_plotly_html(
         "other": "rgba(255, 255, 255, 0.15)",
     }
 
-    for rel in edge_x:
-        if edge_x[rel]:
+    for rel, xs in edge_x.items():
+        if xs:
             fig.add_trace(
                 go.Scatter(
-                    x=edge_x[rel],
+                    x=xs,
                     y=edge_y[rel],
-                    line=dict(width=1.2, color=edge_colors[rel]),
+                    line={"width": 1.2, "color": edge_colors[rel]},
                     hoverinfo="none",
                     mode="lines",
                     name=f"Edges ({rel})",
                     legendgroup="edges",
-                    legendgrouptitle=dict(text="Graph Relationships"),
+                    legendgrouptitle={"text": "Graph Relationships"},
                     visible=True
                     if rel in ["calls", "inherits", "implements", "imports"]
                     else "legendonly",
@@ -272,36 +272,36 @@ def _build_plotly_html(
                 mode="markers",
                 name=ntype.capitalize(),
                 customdata=customdata,
-                marker=dict(
-                    symbol="circle",
-                    size=node_sizes,
-                    color=color,
-                    line=dict(color="#090d16", width=1.5),
-                ),
+                marker={
+                    "symbol": "circle",
+                    "size": node_sizes,
+                    "color": color,
+                    "line": {"color": "#090d16", "width": 1.5},
+                },
                 text=node_text,
                 hoverinfo="text",
                 hovertemplate="%{text}<extra></extra>",
                 legendgroup="nodes",
-                legendgrouptitle=dict(text="Node Types (Click to Toggle)"),
+                legendgrouptitle={"text": "Node Types (Click to Toggle)"},
             )
         )
 
     fig.update_layout(
         showlegend=True,
-        legend=dict(
-            x=0.02,
-            y=0.98,
-            bgcolor="rgba(9, 13, 22, 0.7)",
-            bordercolor="rgba(255, 255, 255, 0.08)",
-            borderwidth=1,
-            font=dict(color="#94a3b8", family="Inter, sans-serif", size=11),
-        ),
-        margin=dict(b=0, l=0, r=0, t=0),
+        legend={
+            "x": 0.02,
+            "y": 0.98,
+            "bgcolor": "rgba(9, 13, 22, 0.7)",
+            "bordercolor": "rgba(255, 255, 255, 0.08)",
+            "borderwidth": 1,
+            "font": {"color": "#94a3b8", "family": "Inter, sans-serif", "size": 11},
+        },
+        margin={"b": 0, "l": 0, "r": 0, "t": 0},
         hovermode="closest",
         plot_bgcolor="#090d16",
         paper_bgcolor="#090d16",
-        xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
-        yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+        xaxis={"showgrid": False, "zeroline": False, "showticklabels": False},
+        yaxis={"showgrid": False, "zeroline": False, "showticklabels": False},
     )
 
     raw_plotly_html = fig.to_html(include_plotlyjs="cdn", full_html=False)
