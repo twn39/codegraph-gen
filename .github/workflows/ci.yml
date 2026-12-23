@@ -5,7 +5,46 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --all-groups --frozen
+        env:
+          UV_PYTHON: "3.13"
+
+      - name: Ruff format check
+        run: uv run ruff format --check src tests
+        env:
+          UV_PYTHON: "3.13"
+
+      - name: Ruff lint check
+        run: uv run ruff check src tests
+        env:
+          UV_PYTHON: "3.13"
+
+      - name: Type check
+        run: uv run ty check src tests
+        env:
+          UV_PYTHON: "3.13"
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -23,22 +62,14 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --all-groups
+        run: uv sync --all-groups --frozen
         env:
           UV_PYTHON: ${{ matrix.python-version }}
 
-      - name: Show Python version
-        run: uv run python -c "import sys; print(sys.version)"
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-
-      - name: Ruff check
-        run: uv run ruff check src tests
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-
-      - name: Type check
-        run: uv run ty check src tests
+      - name: Show Python & language info
+        run: |
+          uv run python -c "import sys; print(sys.version)"
+          uv run codegraph info
         env:
           UV_PYTHON: ${{ matrix.python-version }}
 

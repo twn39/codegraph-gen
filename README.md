@@ -15,11 +15,11 @@
 
 ## 🚀 核心特性
 
-- **多语言 AST 解析**：基于 `tree-sitter`，原生支持 **Python, JavaScript, TypeScript, Kotlin, Go, Rust, Swift, C, C++, OCaml, Dart**。
-- **语义边解析与绑定**：静态解析跨文件的函数/方法调用（`calls`）、类型继承/接口实现（`inherits`/`implements`）以及文件导入关系（`imports`）。
+- **多语言 AST 解析**：基于 `tree-sitter`，原生支持 **14 种语言**：**Python, JavaScript, TypeScript, Kotlin, Go, Rust, Swift, C, C++, OCaml, Dart, Metal, Zig, C#**。
+- **语义边解析与绑定**：基于两阶段 Worklist 不动点类型推导与预计算 C3 MRO，静态解析跨文件的函数/方法调用（`calls`）、类型继承/接口实现（`inherits`/`implements`）以及文件导入关系（`imports`）。
 - **逻辑组件自动聚类**：利用贪心模块度社区发现算法（Louvain Modularity Clustering）将紧密耦合的文件和符号自动聚类为 **Component（逻辑组件）**，并根据组件核心节点智能命名。
 - **架构脆弱性分析**：自动识别 **God Nodes（度数最高的核心抽象）**，并静态检测文件级别的 **循环导入依赖（Circular Imports）** 与函数级相互调用环路。
-- **交互式拓扑可视化**：内置 Plotly 交互式引擎，支持在浏览器中拖拽、悬停探索代码库复杂依赖关系网络。
+- **交互式拓扑可视化**：内置零 CDN、离线可用的原生 Retina HTML5 Canvas 引擎，支持 `Components` / `Files` / `Symbols` 三档架构视图、语义缩放、邻域高亮与拖拽探索。
 - **高性能增量架构**：具备纳秒级 Stat-First 缓存、并行 AST 解析、零磁盘读增量渲染与倒排索引高保真符号解析。
 - **Agent 友好交互协议**：生成离线 Agent 提示词文件 `AGENT_PROMPT.md` 与规则文件 `AGENTS.md`，实现零 API 成本的 Agent 驱动型架构洞察分析。
 
@@ -76,25 +76,30 @@ codegraph install --platform antigravity   # 或 claude, cursor, codex, crush, g
 在项目根目录下运行 `codegraph build`，默认会扫描当前文件夹并将图谱输出至 `.codegraph/` 目录下：
 
 ```bash
+# 查看版本及当前支持的全部语言
+codegraph info
+
 # 扫描当前目录并生成图谱
 codegraph build .
 
 # 指定自定义输出目录
 codegraph build . --output my_vault/
 
-# 排除指定文件夹
+# 排除指定文件夹（与默认排除项及 .codegraphrc 累加生效）
 codegraph build . --exclude extra_folder/ --exclude docs/
 
 # 禁用缓存进行完整强制全量构建
 codegraph build . --no-cache
 
-# CI 质量门禁：内部符号解析率低于 95% 时抛错阻断 CI
-codegraph build . --min-internal-resolve-rate 0.95
+# 严格模式 + CI 质量门禁：解析报错或内部符号解析率低于 95% 时阻断 CI
+codegraph build . --strict --min-internal-resolve-rate 0.95
 ```
+
+> 可在仓库根目录放置 `.codegraphrc`（JSON/TOML）持久化配置 `include`、`exclude`、`languages`、`strict` 及质量门禁阈值。
 
 ### 2. 交互式可视化图谱
 
-运行 `codegraph visualize` 生成交互式 HTML 拓扑图，并在浏览器中自动打开探索：
+运行 `codegraph visualize` 生成自包含、零 CDN 的原生 HTML5 Canvas 架构拓扑图，并在浏览器中自动打开探索：
 
 ```bash
 # 在浏览器中交互式查看依赖拓扑与组件聚类分布
@@ -103,16 +108,17 @@ codegraph visualize .
 
 ### 3. 导出 vault 目录结构
 
-输出的 `.codegraph/` 是一个自包含的 Markdown 知识图谱数据库与结构化数据包，结构如下：
+输出的 `.codegraph/` 是一个自包含的 Markdown 知识图谱数据库与结构化数据包，同时会在项目根目录同步 `AGENTS.md` 导航规则，结构如下：
 
 ```
-.codegraph/
-├── README.md               # 图谱主索引，包含统计、Mermaid 组件依赖图、上帝节点、循环依赖及 AI 架构洞察
-├── AGENT_PROMPT.md         # 供外部 AI Agent 读取的架构分析提示词模版
-├── AGENTS.md               # 外部 AI Agent 协同工作规则与导航指南
-├── graph.json              # 完整图谱的拓扑数据结构导出（包含全部节点、边与元数据）
-├── components/             # 聚类生成的逻辑组件详情（如 Component_3_BaseParser_.md）
-└── nodes/                  # 所有物理文件和符号的详情（包含定义签名、双向调用链与 Mermaid 拓扑）
+./
+├── AGENTS.md                 # 写入项目根目录的 AI Agent 协同工作规则与导航指南
+└── .codegraph/
+    ├── README.md             # 图谱主索引，包含统计、Mermaid 组件依赖图、上帝节点、循环依赖及 AI 架构洞察
+    ├── AGENT_PROMPT.md       # 供外部 AI Agent 读取的架构分析提示词模版
+    ├── graph.json            # 完整图谱的拓扑数据结构导出（包含全部节点、边与元数据）
+    ├── components/           # 聚类生成的逻辑组件详情（如 codegraph_gen_parser_ASTVisitor_.md）
+    └── nodes/                # 所有物理文件和符号的详情（包含定义签名、双向调用链与 Mermaid 拓扑）
 ```
 
 ---
@@ -133,11 +139,11 @@ codegraph build .
 打开你的 AI Agent（如 Codex、Antigravity 或 Claude Code 终端），直接向它发送以下指令：
 
 > 💡 **分析指令**：
-> `请读取并遵循 .codegraph/AGENT_PROMPT.md 中的提示要求，对本项目进行深度架构分析，然后将中文分析报告写入 .codegraph/README.md 文件的 “AI 架构深度洞察” 章节中。`
+> `请读取并遵循 .codegraph/AGENT_PROMPT.md 中的提示要求，对本项目进行深度架构分析，并将报告写入 .codegraph/README.md 文件的 ## AI Architectural Insights 章节中。`
 
 Agent 将自动利用其文件读写能力：
 1. 读取 `.codegraph/AGENT_PROMPT.md` 获取元数据和 Mermaid 关系。
-2. 进行推理，并在 `.codegraph/README.md` 的 `## AI 架构深度洞察` 章节中生成专业的中文架构报告。
+2. 进行推理，并在 `.codegraph/README.md` 的 `## AI Architectural Insights` 章节中生成架构报告（保留该英文标题可确保后续 `codegraph build` 增量重建时自动保留已有洞察）。
 
 ### 步骤 3：日常问答与逻辑导航
 
@@ -149,8 +155,7 @@ AI Agent 能够非常聪明地利用该图谱来导航庞大的 codebase。当�
 
 ## 📜 规则设置（自动感知）
 
-如需让 AI Agent 在进入仓库时自动使用 `.codegraph`，你可以在根目录下创建 `CLAUDE.md` 或在 `README.md` 中引用 `.codegraph/AGENTS.md` 中的规则。
-例如在 `CLAUDE.md` 中写入：
+`codegraph build .` 会在项目根目录自动创建或追加 `AGENTS.md` 规则。如需在 `CLAUDE.md` 中显式补充引用，也可以写入：
 ```markdown
 - Before answering architecture or codebase questions, read .codegraph/README.md for god nodes and community structure.
 - Navigate .codegraph/components/ and .codegraph/nodes/ instead of reading raw code files directly.
