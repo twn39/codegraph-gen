@@ -47,6 +47,9 @@ DEFAULT_EXCLUSIONS = {
     "build_ios_sim",
     ".dart_tool",
     ".pub-cache",
+    "zig-out",
+    ".zig-cache",
+    ".zig-global-cache",
 }
 
 

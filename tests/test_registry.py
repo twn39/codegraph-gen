@@ -16,6 +16,7 @@ from codegraph_gen.schema import (
 
 def test_registry_lookups():
     from codegraph_gen.parser.cpp import CParser, CppParser
+    from codegraph_gen.parser.csharp import CSharpParser
     from codegraph_gen.parser.go import GoParser
     from codegraph_gen.parser.javascript import JavaScriptParser
     from codegraph_gen.parser.kotlin import KotlinParser
@@ -24,6 +25,7 @@ def test_registry_lookups():
     from codegraph_gen.parser.python import PythonParser
     from codegraph_gen.parser.rust import RustParser
     from codegraph_gen.parser.swift import SwiftParser
+    from codegraph_gen.parser.zig import ZigParser
 
     assert isinstance(get_parser("python"), PythonParser)
     assert isinstance(get_parser("javascript"), JavaScriptParser)
@@ -36,6 +38,8 @@ def test_registry_lookups():
     assert isinstance(get_parser("cpp"), CppParser)
     assert isinstance(get_parser("ocaml"), OCamlParser)
     assert isinstance(get_parser("metal"), MetalParser)
+    assert isinstance(get_parser("zig"), ZigParser)
+    assert isinstance(get_parser("csharp"), CSharpParser)
 
     # Case insensitivity
     assert isinstance(get_parser("PyThOn"), PythonParser)

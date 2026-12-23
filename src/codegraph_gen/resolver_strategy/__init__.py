@@ -8,6 +8,7 @@ from codegraph_gen.resolver_strategy.base import (
     extract_arrow_return_type,
 )
 from codegraph_gen.resolver_strategy.c_cpp import CppStrategy, CStrategy
+from codegraph_gen.resolver_strategy.csharp import CSharpStrategy
 from codegraph_gen.resolver_strategy.dart import DartStrategy
 from codegraph_gen.resolver_strategy.go import GoStrategy
 from codegraph_gen.resolver_strategy.javascript import (
@@ -20,6 +21,7 @@ from codegraph_gen.resolver_strategy.ocaml import OCamlStrategy
 from codegraph_gen.resolver_strategy.python import PythonStrategy
 from codegraph_gen.resolver_strategy.rust import RustStrategy
 from codegraph_gen.resolver_strategy.swift import SwiftStrategy
+from codegraph_gen.resolver_strategy.zig import ZigStrategy
 
 # Back-compat alias used by older code/tests
 _extract_arrow_return_type = extract_arrow_return_type
@@ -43,6 +45,8 @@ for strategy_cls in [
     OCamlStrategy,
     DartStrategy,
     MetalStrategy,
+    ZigStrategy,
+    CSharpStrategy,
 ]:
     inst = strategy_cls()
     _ORDERED_STRATEGIES.append(inst)
@@ -78,6 +82,7 @@ def get_code_fence_lang(ext: str) -> str:
 
 
 __all__ = [
+    "CSharpStrategy",
     "CStrategy",
     "CppStrategy",
     "DartStrategy",
@@ -92,6 +97,7 @@ __all__ = [
     "RustStrategy",
     "SwiftStrategy",
     "TypeScriptStrategy",
+    "ZigStrategy",
     "_extract_arrow_return_type",
     "extract_arrow_return_type",
     "get_all_known_extensions",

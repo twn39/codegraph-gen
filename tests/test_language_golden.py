@@ -209,6 +209,52 @@ kernel void compute_main(constant Transform& t [[buffer(0)]],
         {"Transform", "apply", "compute_main", "shader.metal"},
         {"contains", "calls"},
     ),
+    "zig": (
+        "main.zig",
+        """
+pub const App = struct {
+    pub fn init() App {
+        return App{};
+    }
+
+    pub fn run(self: *const App) void {
+        _ = self;
+    }
+};
+
+pub fn boot() void {
+    const a = App.init();
+    a.run();
+}
+""",
+        {"App", "init", "run", "boot", "main.zig"},
+        {"contains", "calls"},
+    ),
+    "csharp": (
+        "App.cs",
+        """
+using System;
+
+namespace Demo;
+
+public class App {
+    public void Run() {
+        Ready();
+    }
+
+    public void Ready() {}
+}
+
+public class Program {
+    public static void Boot() {
+        var a = new App();
+        a.Run();
+    }
+}
+""",
+        {"App", "Run", "Ready", "Program", "Boot", "App.cs"},
+        {"contains", "calls"},
+    ),
 }
 
 
@@ -244,6 +290,8 @@ def test_language_golden_parse(tmp_path: Path, lang: str):
         "c",
         "cpp",
         "metal",
+        "zig",
+        "csharp",
     ],
 )
 def test_language_golden_resolution_rate(tmp_path: Path, lang: str):
@@ -277,6 +325,8 @@ def test_language_golden_resolution_rate(tmp_path: Path, lang: str):
         ("c", {"helper"}),
         ("cpp", {"run"}),
         ("metal", {"apply"}),
+        ("zig", {"init", "run"}),
+        ("csharp", {"Run", "Ready"}),
     ],
 )
 def test_language_golden_key_call_edges(
