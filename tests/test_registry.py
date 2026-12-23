@@ -19,6 +19,7 @@ def test_registry_lookups():
     from codegraph_gen.parser.go import GoParser
     from codegraph_gen.parser.javascript import JavaScriptParser
     from codegraph_gen.parser.kotlin import KotlinParser
+    from codegraph_gen.parser.metal import MetalParser
     from codegraph_gen.parser.ocaml import OCamlParser
     from codegraph_gen.parser.python import PythonParser
     from codegraph_gen.parser.rust import RustParser
@@ -34,6 +35,7 @@ def test_registry_lookups():
     assert isinstance(get_parser("c"), CParser)
     assert isinstance(get_parser("cpp"), CppParser)
     assert isinstance(get_parser("ocaml"), OCamlParser)
+    assert isinstance(get_parser("metal"), MetalParser)
 
     # Case insensitivity
     assert isinstance(get_parser("PyThOn"), PythonParser)
@@ -93,3 +95,19 @@ def test_defensive_loading_safety(caplog):
 
         if "codegraph_gen.parser.bad_test_parser" in sys.modules:
             del sys.modules["codegraph_gen.parser.bad_test_parser"]
+
+
+def test_language_metadata_ssot_alignment():
+    from codegraph_gen.config import ALL_EXTENSIONS, LANGUAGE_EXTENSIONS
+    from codegraph_gen.resolver_strategy import (
+        get_code_fence_lang,
+        get_supported_languages,
+    )
+
+    strategies = get_supported_languages()
+    strategy_names = {s.name for s in strategies}
+    assert strategy_names == set(LANGUAGE_EXTENSIONS.keys())
+    assert strategy_names.issubset(set(_PARSER_REGISTRY.keys()))
+
+    for ext in ALL_EXTENSIONS:
+        assert get_code_fence_lang(ext) != ""

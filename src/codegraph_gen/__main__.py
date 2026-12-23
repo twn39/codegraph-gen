@@ -414,10 +414,11 @@ def visualize(src_dir: Path, output: Path, open_browser: bool):
 @cli.command()
 def info():
     """Prints tool info and supported languages."""
+    from codegraph_gen.resolver_strategy import get_supported_languages
+
+    langs = ", ".join(s.display_name for s in get_supported_languages())
     console.print(f"[bold]codegraph v{__version__}[/bold]")
-    console.print(
-        "Supported languages: Python, JavaScript, TypeScript, Kotlin, Go, Rust, Swift, C, C++, OCaml, Dart"
-    )
+    console.print(f"Supported languages: {langs}")
 
 
 def main():

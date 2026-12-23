@@ -187,6 +187,28 @@ void boot() {
         {"App", "run", "boot", "main.dart"},
         {"contains"},
     ),
+    "metal": (
+        "shader.metal",
+        """
+#include <metal_stdlib>
+using namespace metal;
+
+struct Transform {
+    float scale;
+    float apply(float v) const {
+        return v * scale;
+    }
+};
+
+kernel void compute_main(constant Transform& t [[buffer(0)]],
+                         device float* out [[buffer(1)]],
+                         uint gid [[thread_position_in_grid]]) {
+    out[gid] = t.apply(1.0f);
+}
+""",
+        {"Transform", "apply", "compute_main", "shader.metal"},
+        {"contains", "calls"},
+    ),
 }
 
 
@@ -211,7 +233,18 @@ def test_language_golden_parse(tmp_path: Path, lang: str):
 
 @pytest.mark.parametrize(
     "lang",
-    ["python", "go", "rust", "javascript", "typescript", "kotlin", "swift", "c"],
+    [
+        "python",
+        "go",
+        "rust",
+        "javascript",
+        "typescript",
+        "kotlin",
+        "swift",
+        "c",
+        "cpp",
+        "metal",
+    ],
 )
 def test_language_golden_resolution_rate(tmp_path: Path, lang: str):
     filename, source, _, _ = FIXTURES[lang]
@@ -242,6 +275,8 @@ def test_language_golden_resolution_rate(tmp_path: Path, lang: str):
         ("kotlin", {"start"}),
         ("swift", {"start"}),
         ("c", {"helper"}),
+        ("cpp", {"run"}),
+        ("metal", {"apply"}),
     ],
 )
 def test_language_golden_key_call_edges(

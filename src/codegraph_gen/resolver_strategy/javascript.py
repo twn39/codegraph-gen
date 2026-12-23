@@ -3,15 +3,12 @@ from typing import ClassVar
 
 from codegraph_gen.resolver_strategy.base import (
     LanguageResolverStrategy,
+    LanguageSpec,
     _unwrap_type_name,
 )
 
-
-class JavaScriptStrategy(LanguageResolverStrategy):
-    name = "javascript"
-    file_extensions: ClassVar[set[str]] = {".js", ".mjs", ".cjs"}
-    import_search_suffixes: ClassVar[list[str]] = [".js", ".mjs", ".cjs"]
-    builtin_functions: ClassVar[set[str]] = {
+_JS_BUILTINS: frozenset[str] = frozenset(
+    {
         "console",
         "require",
         "module",
@@ -45,16 +42,32 @@ class JavaScriptStrategy(LanguageResolverStrategy):
         "clearInterval",
         "global",
     }
-    stdlib_modules: ClassVar[set[str]] = {
-        "fs",
-        "path",
-    }
+)
+_JS_STDLIB: frozenset[str] = frozenset({"fs", "path"})
+
+
+class JavaScriptStrategy(LanguageResolverStrategy):
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="javascript",
+        display_name="JavaScript",
+        code_fence_lang="javascript",
+        file_extensions=frozenset({".js", ".mjs", ".cjs"}),
+        import_search_suffixes=(".js", ".mjs", ".cjs"),
+        builtin_functions=_JS_BUILTINS,
+        stdlib_modules=_JS_STDLIB,
+    )
 
 
 class TypeScriptStrategy(JavaScriptStrategy):
-    name = "typescript"
-    file_extensions: ClassVar[set[str]] = {".ts", ".tsx"}
-    import_search_suffixes: ClassVar[list[str]] = [".ts", ".tsx"]
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="typescript",
+        display_name="TypeScript",
+        code_fence_lang="typescript",
+        file_extensions=frozenset({".ts", ".tsx"}),
+        import_search_suffixes=(".ts", ".tsx"),
+        builtin_functions=_JS_BUILTINS,
+        stdlib_modules=_JS_STDLIB,
+    )
 
     def extract_return_type(self, signature: str) -> str | None:
         match = re.search(r":\s*([^;={(\n]+)", signature)

@@ -1,21 +1,18 @@
 from typing import ClassVar
 
-from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
+from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy, LanguageSpec
 
-
-class CStrategy(LanguageResolverStrategy):
-    name = "c"
-    file_extensions: ClassVar[set[str]] = {".c", ".h"}
-    import_search_suffixes: ClassVar[list[str]] = [
-        ".h",
-        ".hpp",
-        ".hxx",
-        ".c",
-        ".cpp",
-        ".cc",
-        ".cxx",
-    ]
-    builtin_functions: ClassVar[set[str]] = {
+_C_IMPORT_SUFFIXES: tuple[str, ...] = (
+    ".h",
+    ".hpp",
+    ".hxx",
+    ".c",
+    ".cpp",
+    ".cc",
+    ".cxx",
+)
+_C_BUILTINS: frozenset[str] = frozenset(
+    {
         "printf",
         "scanf",
         "malloc",
@@ -35,14 +32,23 @@ class CStrategy(LanguageResolverStrategy):
         "sprintf",
         "sizeof",
     }
+)
+
+
+class CStrategy(LanguageResolverStrategy):
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="c",
+        display_name="C",
+        code_fence_lang="c",
+        file_extensions=frozenset({".c", ".h"}),
+        import_search_suffixes=_C_IMPORT_SUFFIXES,
+        builtin_functions=_C_BUILTINS,
+    )
 
     def is_path_target(self, target: str) -> bool:
         if super().is_path_target(target):
             return True
-        return any(
-            target.endswith(ext)
-            for ext in (".h", ".hpp", ".hxx", ".c", ".cpp", ".cc", ".cxx")
-        )
+        return target.endswith(_C_IMPORT_SUFFIXES)
 
     def should_treat_import_as_wildcard(
         self, target_file_id: str, import_map: dict[str, str]
@@ -72,23 +78,29 @@ class CStrategy(LanguageResolverStrategy):
 
 
 class CppStrategy(CStrategy):
-    name = "cpp"
-    file_extensions: ClassVar[set[str]] = {".cpp", ".cc", ".cxx", ".hpp", ".hxx"}
-    builtin_functions: ClassVar[set[str]] = CStrategy.builtin_functions | {
-        "cout",
-        "cin",
-        "endl",
-        "vector",
-        "string",
-        "map",
-        "set",
-        "list",
-        "shared_ptr",
-        "unique_ptr",
-        "make_shared",
-        "make_unique",
-        "move",
-    }
-    stdlib_modules: ClassVar[set[str]] = {
-        "std",
-    }
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="cpp",
+        display_name="C++",
+        code_fence_lang="cpp",
+        file_extensions=frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hxx"}),
+        import_search_suffixes=_C_IMPORT_SUFFIXES,
+        builtin_functions=_C_BUILTINS
+        | frozenset(
+            {
+                "cout",
+                "cin",
+                "endl",
+                "vector",
+                "string",
+                "map",
+                "set",
+                "list",
+                "shared_ptr",
+                "unique_ptr",
+                "make_shared",
+                "make_unique",
+                "move",
+            }
+        ),
+        stdlib_modules=frozenset({"std"}),
+    )

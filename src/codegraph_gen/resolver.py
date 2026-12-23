@@ -1,5 +1,5 @@
 import logging
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from types import MappingProxyType
 
@@ -452,7 +452,8 @@ class TypeResolver:
 
         stats = ResolutionStats(by_category=empty_category_stats())
         max_samples = 40
-        samples_per_category: dict[str, int] = {}
+        unresolved_counts: Counter[tuple[str, str, str, str]] = Counter()
+        internal_attr_keys: set[tuple[str, str, str, str]] = set()
 
         def _bump(relation: str, key: str) -> None:
             bucket = stats.by_relation.setdefault(
@@ -527,17 +528,64 @@ class TypeResolver:
                     stats.unresolved += 1
                     _bump(rel, "unresolved")
                     _bump_category(category, "unresolved")
-                    cat_count = samples_per_category.get(category, 0)
-                    if len(stats.unresolved_samples) < max_samples and cat_count < 12:
-                        stats.unresolved_samples.append(
-                            {
-                                "source": src,
-                                "target": tgt,
-                                "relation": rel,
-                                "category": category,
-                            }
-                        )
-                        samples_per_category[category] = cat_count + 1
+                    key = (category, rel, src, tgt)
+                    unresolved_counts[key] += 1
+                    if category == "attribute" and key not in internal_attr_keys:
+                        head = tgt.replace("::", ".").split(".", 1)[0].strip()
+                        if head in ("self", "cls", "this"):
+                            internal_attr_keys.add(key)
+                        elif head in caller_bindings:
+                            bound = caller_bindings[head].rsplit(".", 1)[-1]
+                            if bound in self.class_like_symbols:
+                                internal_attr_keys.add(key)
+
+        # Build deduplicated, category-balanced unresolved samples (prioritizing
+        # internal misses and internal-receiver attribute misses).
+        category_order = ("internal", "attribute", "external", "builtin")
+        per_category_cap = {
+            "internal": 20,
+            "attribute": 12,
+            "external": 8,
+            "builtin": 8,
+        }
+        by_cat_keys: dict[str, list[tuple[str, str, str, str]]] = {
+            c: [] for c in category_order
+        }
+        for key in unresolved_counts:
+            by_cat_keys.setdefault(key[0], []).append(key)
+
+        for cat in category_order:
+            keys = by_cat_keys[cat]
+            keys.sort(
+                key=lambda k: (
+                    0 if k in internal_attr_keys else 1,
+                    -unresolved_counts[k],
+                    k[2],
+                    k[3],
+                )
+            )
+            per_source: Counter[str] = Counter()
+            added_in_cat = 0
+            for key in keys:
+                if (
+                    len(stats.unresolved_samples) >= max_samples
+                    or added_in_cat >= per_category_cap[cat]
+                ):
+                    break
+                cat_name, rel_name, src_id, tgt_name = key
+                if cat != "internal" and per_source[src_id] >= 3:
+                    continue
+                stats.unresolved_samples.append(
+                    {
+                        "source": src_id,
+                        "target": tgt_name,
+                        "relation": rel_name,
+                        "category": cat_name,
+                        "count": unresolved_counts[key],
+                    }
+                )
+                per_source[src_id] += 1
+                added_in_cat += 1
 
         self.G.graph["resolution_stats"] = stats
         logger.info(

@@ -423,10 +423,12 @@ def run_stage_parse(ctx: PipelineContext, parse_fn: Any = None) -> None:
     ) = fn(config, ctx.files, cache_path, ctx.progress_callback)
 
 
-def run_stage_build_and_cluster(ctx: PipelineContext) -> bool:
+def run_stage_build_and_cluster(
+    ctx: PipelineContext,
+) -> tuple[AnalysisResult, str, bool]:
     """Stage 3-5: Assembles reference graph, clusters components, and computes metrics.
 
-    Returns True if cached pipeline snapshot was reused, False if graph was rebuilt.
+    Returns ``(analysis, fingerprint, reused_snapshot)``.
     """
     config = ctx.config
 
@@ -448,6 +450,7 @@ def run_stage_build_and_cluster(ctx: PipelineContext) -> bool:
     )
     snapshot_path = config.absolute_output_dir / PIPELINE_SNAPSHOT_NAME
     reused_snapshot = False
+    analysis: AnalysisResult | None = None
 
     if config.use_cache and not ctx.dirty_files:
         snap = load_pipeline_snapshot(snapshot_path, fingerprint)
@@ -456,12 +459,13 @@ def run_stage_build_and_cluster(ctx: PipelineContext) -> bool:
             ctx.components = snap.components
             ctx.cohesion_scores = snap.cohesion_scores
             ctx.component_names = snap.component_names
-            ctx.analysis = snap.analysis
+            analysis = snap.analysis
+            ctx.analysis = analysis
             reused_snapshot = True
             ctx.reused_snapshot = True
             logger.info("Skipped build/cluster/analyze (pipeline snapshot hit).")
 
-    if not reused_snapshot:
+    if analysis is None:
         notify(ctx, PipelineStage.BUILDING)
         ctx.graph = build_graph(ctx.extractions, config.workspace_dir)
 
@@ -477,12 +481,13 @@ def run_stage_build_and_cluster(ctx: PipelineContext) -> bool:
         )
 
         notify(ctx, PipelineStage.ANALYZING)
-        ctx.analysis = analyze_graph(ctx.graph, ctx.components)
+        analysis = analyze_graph(ctx.graph, ctx.components)
+        ctx.analysis = analysis
         ctx.reused_snapshot = False
     else:
         notify(ctx, PipelineStage.ANALYZING)
 
-    return reused_snapshot
+    return analysis, fingerprint, reused_snapshot
 
 
 def _enforce_parse_errors(config: CodegraphConfig, parse_errors: list[str]) -> None:
@@ -547,12 +552,10 @@ def _enforce_quality_gates(
         )
 
 
-def run_stage_analyze_and_check(ctx: PipelineContext) -> None:
+def run_stage_analyze_and_check(ctx: PipelineContext, analysis: AnalysisResult) -> None:
     """Enforces strict parsing rules and CI resolution quality gates."""
     _enforce_parse_errors(ctx.config, ctx.parse_errors)
-    if ctx.analysis is None:
-        raise RuntimeError("Pipeline analysis stage produced no result")
-    _enforce_quality_gates(ctx.config, ctx.analysis.resolution)
+    _enforce_quality_gates(ctx.config, analysis.resolution)
 
 
 def _render_incremental(
@@ -707,12 +710,12 @@ def _load_preserved_ai_insights(output_dir: Path) -> str | None:
 
 
 def run_stage_render(
-    ctx: PipelineContext, renderer: MarkdownRenderer
+    ctx: PipelineContext,
+    renderer: MarkdownRenderer,
+    analysis: AnalysisResult,
 ) -> tuple[set[str], set[str]]:
     """Stage 6: Renders Markdown documentation pages with incremental diffing."""
     notify(ctx, PipelineStage.RENDERING)
-    if ctx.analysis is None:
-        raise RuntimeError("Pipeline analysis stage missing")
 
     (
         ctx.rendered_nodes,
@@ -728,7 +731,7 @@ def run_stage_render(
         ctx.components,
         ctx.cohesion_scores,
         ctx.component_names,
-        ctx.analysis,
+        analysis,
         ctx.dirty_files,
     )
 
@@ -738,7 +741,7 @@ def run_stage_render(
         ctx.components,
         ctx.cohesion_scores,
         ctx.component_names,
-        ctx.analysis,
+        analysis,
         ai_insights=ai_insights,
     )
     ctx.prompt_content = renderer.render_agent_prompt(
@@ -746,7 +749,7 @@ def run_stage_render(
         ctx.components,
         ctx.cohesion_scores,
         ctx.component_names,
-        ctx.analysis,
+        analysis,
         language=ctx.config.report_language,
     )
     return skipped_nodes, skipped_components
@@ -797,8 +800,11 @@ def _save_cache_and_signatures(
 def run_stage_write(
     ctx: PipelineContext,
     writer: VaultWriter,
+    analysis: AnalysisResult,
+    *,
     skipped_nodes: set[str],
     skipped_components: set[str],
+    fingerprint: str,
     reused_snapshot: bool,
 ) -> None:
     """Stage 7: Writes vault pages, export JSON, cache, and pipeline snapshots to disk."""
@@ -820,38 +826,21 @@ def run_stage_write(
         removed=write_stats.removed,
     )
 
-    if ctx.analysis is not None:
-        _export_json_if_enabled(
-            config,
-            ctx.graph,
-            ctx.components,
-            ctx.cohesion_scores,
-            ctx.component_names,
-            ctx.analysis,
-        )
+    _export_json_if_enabled(
+        config,
+        ctx.graph,
+        ctx.components,
+        ctx.cohesion_scores,
+        ctx.component_names,
+        analysis,
+    )
 
     _save_cache_and_signatures(
         config, ctx.cache_path, ctx.cache_entries, ctx.new_signatures
     )
 
     snapshot_path = config.absolute_output_dir / PIPELINE_SNAPSHOT_NAME
-    if config.use_cache and not reused_snapshot and ctx.analysis is not None:
-        file_hashes = {
-            rel: entry.hash for rel, entry in ctx.cache_entries.items() if entry.hash
-        }
-        include_names = (
-            [str(p.relative_to(config.workspace_dir)) for p in config.include_dirs]
-            if config.include_dirs
-            else None
-        )
-        fingerprint = workspace_fingerprint(
-            file_hashes,
-            languages=config.languages,
-            exclusions=config.exclusions,
-            include_dirs=include_names,
-            naming_mode=config.component_naming,
-            exclude_tests_from_clustering=config.exclude_tests_from_clustering,
-        )
+    if config.use_cache and not reused_snapshot:
         try:
             save_pipeline_snapshot(
                 snapshot_path,
@@ -860,7 +849,7 @@ def run_stage_write(
                 components=ctx.components,
                 cohesion_scores=ctx.cohesion_scores,
                 component_names=ctx.component_names,
-                analysis=ctx.analysis,
+                analysis=analysis,
             )
         except (OSError, TypeError, ValueError) as e:
             logger.warning("Could not write pipeline snapshot: %s", e)
@@ -873,17 +862,17 @@ def run_stage_write(
     )
 
 
-def to_pipeline_result(ctx: PipelineContext) -> PipelineResult:
+def to_pipeline_result(
+    ctx: PipelineContext, analysis: AnalysisResult
+) -> PipelineResult:
     """Transforms completed pipeline context into a PipelineResult model."""
-    if ctx.analysis is None:
-        raise RuntimeError("Pipeline analysis stage missing")
     return PipelineResult(
         graph=ctx.graph,
         files=ctx.files,
         components=ctx.components,
         cohesion_scores=ctx.cohesion_scores,
         component_names=ctx.component_names,
-        analysis=ctx.analysis,
+        analysis=analysis,
         parse_errors=ctx.parse_errors,
         render_stats=ctx.render_stats,
         write_stats=ctx.write_stats,

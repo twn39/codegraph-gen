@@ -1,48 +1,56 @@
 from typing import ClassVar
 
-from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
+from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy, LanguageSpec
 
 
 class OCamlStrategy(LanguageResolverStrategy):
-    name = "ocaml"
-    file_extensions: ClassVar[set[str]] = {".ml", ".mli"}
-    import_search_suffixes: ClassVar[list[str]] = [".ml", ".mli"]
-    builtin_functions: ClassVar[set[str]] = {
-        "print_string",
-        "print_endline",
-        "print_int",
-        "print_float",
-        "print_char",
-        "prerr_endline",
-        "incr",
-        "decr",
-        "snd",
-        "fst",
-        "compare",
-        "not",
-        "abs",
-        "ref",
-        "raise",
-        "failwith",
-        "invalid_arg",
-    }
-    stdlib_modules: ClassVar[set[str]] = {
-        "List",
-        "Array",
-        "String",
-        "Map",
-        "Set",
-        "Printf",
-        "Sys",
-        "Char",
-        "Buffer",
-        "Hashtbl",
-        "Queue",
-        "Stack",
-        "Option",
-        "Result",
-        "Format",
-    }
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="ocaml",
+        display_name="OCaml",
+        code_fence_lang="ocaml",
+        file_extensions=frozenset({".ml", ".mli"}),
+        import_search_suffixes=(".ml", ".mli"),
+        builtin_functions=frozenset(
+            {
+                "print_string",
+                "print_endline",
+                "print_int",
+                "print_float",
+                "print_char",
+                "prerr_endline",
+                "incr",
+                "decr",
+                "snd",
+                "fst",
+                "compare",
+                "not",
+                "abs",
+                "ref",
+                "raise",
+                "failwith",
+                "invalid_arg",
+            }
+        ),
+        stdlib_modules=frozenset(
+            {
+                "List",
+                "Array",
+                "String",
+                "Map",
+                "Set",
+                "Printf",
+                "Sys",
+                "Char",
+                "Buffer",
+                "Hashtbl",
+                "Queue",
+                "Stack",
+                "Option",
+                "Result",
+                "Format",
+            }
+        ),
+    )
 
     def has_package_sibling_scope(self) -> bool:
         return True

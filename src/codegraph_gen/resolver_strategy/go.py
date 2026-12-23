@@ -1,44 +1,52 @@
 from typing import ClassVar
 
-from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
+from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy, LanguageSpec
 
 
 class GoStrategy(LanguageResolverStrategy):
-    name = "go"
-    file_extensions: ClassVar[set[str]] = {".go"}
-    import_search_suffixes: ClassVar[list[str]] = [".go"]
-    builtin_functions: ClassVar[set[str]] = {
-        "print",
-        "println",
-        "panic",
-        "recover",
-        "make",
-        "new",
-        "len",
-        "cap",
-        "append",
-        "copy",
-        "delete",
-        "complex",
-        "real",
-        "imag",
-        "close",
-    }
-    stdlib_modules: ClassVar[set[str]] = {
-        "fmt",
-        "sync",
-        "context",
-        "strings",
-        "bytes",
-        "errors",
-        "net",
-        "http",
-        "os",
-        "io",
-        "bufio",
-        "strconv",
-        "time",
-    }
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="go",
+        display_name="Go",
+        code_fence_lang="go",
+        file_extensions=frozenset({".go"}),
+        import_search_suffixes=(".go",),
+        builtin_functions=frozenset(
+            {
+                "print",
+                "println",
+                "panic",
+                "recover",
+                "make",
+                "new",
+                "len",
+                "cap",
+                "append",
+                "copy",
+                "delete",
+                "complex",
+                "real",
+                "imag",
+                "close",
+            }
+        ),
+        stdlib_modules=frozenset(
+            {
+                "fmt",
+                "sync",
+                "context",
+                "strings",
+                "bytes",
+                "errors",
+                "net",
+                "http",
+                "os",
+                "io",
+                "bufio",
+                "strconv",
+                "time",
+            }
+        ),
+    )
 
     def has_package_sibling_scope(self) -> bool:
         return True

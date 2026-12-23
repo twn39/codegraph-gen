@@ -77,21 +77,23 @@ class CodegraphEngine:
         run_stage_parse(ctx, parse_fn=self._parse_with_cache)
 
         # Stages 3-5: Reference graph, modularity clustering, and analysis
-        reused_snapshot = run_stage_build_and_cluster(ctx)
+        analysis, fingerprint, reused_snapshot = run_stage_build_and_cluster(ctx)
 
         # Strict checks & CI quality gates
-        run_stage_analyze_and_check(ctx)
+        run_stage_analyze_and_check(ctx, analysis)
 
         # Stage 6: Incremental documentation rendering
-        skipped_nodes, skipped_components = run_stage_render(ctx, renderer)
+        skipped_nodes, skipped_components = run_stage_render(ctx, renderer, analysis)
 
         # Stage 7: Vault writing, JSON export, and snapshot persistence
         run_stage_write(
             ctx,
             self.writer,
+            analysis,
             skipped_nodes=skipped_nodes,
             skipped_components=skipped_components,
+            fingerprint=fingerprint,
             reused_snapshot=reused_snapshot,
         )
 
-        return to_pipeline_result(ctx)
+        return to_pipeline_result(ctx, analysis)

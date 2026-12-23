@@ -48,6 +48,7 @@ dependencies = [
     "tree-sitter-kotlin>=1.1.0",
     "tree-sitter-ocaml>=0.25.0",
     "tree-sitter-dart>=0.1.0",
+    "tree-sitter-metal>=0.1.4",
 ]
 
 [project.optional-dependencies]

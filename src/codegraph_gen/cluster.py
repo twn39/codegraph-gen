@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from collections import Counter
 
 import networkx as nx
@@ -8,6 +9,47 @@ from networkx.algorithms.community import louvain_communities
 from codegraph_gen.paths_util import is_test_path
 
 logger = logging.getLogger(__name__)
+
+_COMPONENT_SLUG_RE = re.compile(r'[\\/.: *?#^[\]"<>|()]+')
+
+
+def _component_filename_key(name: str) -> str:
+    return _COMPONENT_SLUG_RE.sub("_", name).lower()
+
+
+def _disambiguator_for_component(
+    G: nx.DiGraph, members: list[str], exclude_label: str
+) -> str:
+    """Pick a secondary distinguishing label (dominant file stem or runner-up symbol)."""
+    degrees = dict(G.degree(members))
+    prod_symbols = [
+        n
+        for n in members
+        if not _node_is_test(G, n)
+        and G.nodes[n].get("type") != "file"
+        and str(G.nodes[n].get("label", "")).replace("()", "").split(".")[0]
+        != exclude_label
+    ]
+    if prod_symbols:
+        runner_up = min(prod_symbols, key=lambda n: (-degrees.get(n, 0), n))
+        label = str(G.nodes[runner_up].get("label", "")).replace("()", "").split(".")[0]
+        if label:
+            return label
+
+    file_stems: Counter[str] = Counter()
+    for n in members:
+        if _node_is_test(G, n):
+            continue
+        sf = G.nodes[n].get("source_file") or (
+            n if G.nodes[n].get("type") == "file" else ""
+        )
+        if sf:
+            stem = os.path.splitext(os.path.basename(sf))[0]
+            if stem and stem != exclude_label:
+                file_stems[stem] += 1
+    if file_stems:
+        return file_stems.most_common(1)[0][0]
+    return ""
 
 
 def _node_is_test(G: nx.DiGraph, nid: str) -> bool:
@@ -126,7 +168,7 @@ def detect_components(
         return os.path.dirname(sf.replace("\\", "/")) if sf else ""
 
     for u, v, d in G.edges(data=True):
-        if u not in cluster_set or v not in cluster_set:
+        if u == v or u not in cluster_set or v not in cluster_set:
             continue
         relation = d.get("relation")
         if relation == "contains":
@@ -194,25 +236,50 @@ def detect_components(
             cohesion_scores[new_id] = round(nx.density(G.subgraph(unassigned)), 2)
             raw_components.append((new_id, "tests", "tests"))
 
-        # Recompute cohesion after attaching tests (density may change)
-        for idx, members in components.items():
-            cohesion_scores[idx] = round(nx.density(G.subgraph(members)), 2)
-
     candidate_names = []
     for idx, clean_name, common_dir in raw_components:
         cand = _candidate_name(clean_name, common_dir, naming_mode=naming_mode)
         candidate_names.append((idx, clean_name, common_dir, cand))
 
     name_counts = Counter(c[3] for c in candidate_names)
+    used_names: set[str] = set()
+    used_slugs: set[str] = set()
 
     for idx, clean_name, common_dir, cand in candidate_names:
         if name_counts[cand] == 1:
-            component_names[idx] = cand
-        elif common_dir and naming_mode != "symbol":
-            component_names[idx] = f"{cand} ({clean_name})"
-        elif naming_mode == "symbol" and common_dir:
-            component_names[idx] = f"{clean_name} ({_short_package(common_dir)})"
+            final_name = cand
         else:
-            component_names[idx] = f"{clean_name} (Component {idx})"
+            disambig = _disambiguator_for_component(G, components[idx], clean_name)
+            if naming_mode == "symbol" and common_dir:
+                base = f"{clean_name} ({_short_package(common_dir)})"
+                final_name = (
+                    f"{clean_name} ({_short_package(common_dir)} · {disambig})"
+                    if disambig
+                    else base
+                )
+            elif disambig and common_dir and naming_mode != "symbol":
+                pkg = _short_package(common_dir)
+                final_name = (
+                    f"{pkg} ({disambig})"
+                    if naming_mode == "package"
+                    else f"{pkg} ({disambig} · {clean_name})"
+                )
+            elif disambig:
+                final_name = f"{cand} ({disambig})"
+            else:
+                final_name = f"{cand} #{idx}"
+
+        base_name = final_name
+        suffix = 2
+        while (
+            final_name in used_names
+            or _component_filename_key(final_name) in used_slugs
+        ):
+            final_name = f"{base_name} #{suffix}"
+            suffix += 1
+
+        component_names[idx] = final_name
+        used_names.add(final_name)
+        used_slugs.add(_component_filename_key(final_name))
 
     return components, cohesion_scores, component_names

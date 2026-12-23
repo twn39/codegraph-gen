@@ -41,6 +41,7 @@ dependencies = [
     { name = "tree-sitter-go" },
     { name = "tree-sitter-javascript" },
     { name = "tree-sitter-kotlin" },
+    { name = "tree-sitter-metal" },
     { name = "tree-sitter-ocaml" },
     { name = "tree-sitter-python" },
     { name = "tree-sitter-rust" },
@@ -80,6 +81,7 @@ requires-dist = [
     { name = "tree-sitter-go" },
     { name = "tree-sitter-javascript" },
     { name = "tree-sitter-kotlin", specifier = ">=1.1.0" },
+    { name = "tree-sitter-metal", specifier = ">=0.1.4" },
     { name = "tree-sitter-ocaml", specifier = ">=0.25.0" },
     { name = "tree-sitter-python" },
     { name = "tree-sitter-rust" },
@@ -711,6 +713,25 @@ wheels = [
     { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/08/dc/4944abf3a8bc630262e93e0857bd7044d521995c1f6af50650e4fe1fdde0/tree_sitter_kotlin-1.1.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:5960034a5c5bcc7ccb21dc7a29e4267ac4f0ef37884f39d75695eac7f004deff", size = 328921, upload-time = "2025-01-09T19:02:10.346Z" },
     { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/24/c9/5cca0a44db41224f7f10992450af17ff432c1a336852efb312246d5705e5/tree_sitter_kotlin-1.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:d4d3f330f515ba8b91da04a5335eb9ff3ce071c7b7855958912f2560f6e14976", size = 315933, upload-time = "2025-01-09T19:02:12.637Z" },
     { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/fb/b9/12fa97f63d2b7517c6f5d16938f0c5bfe84d925c652c75ff1c5e29bf6a44/tree_sitter_kotlin-1.1.0-cp39-abi3-win_arm64.whl", hash = "sha256:e030f127a7d07952907adb9070248bd42fb86dc76fd92744727551b50e131ee7", size = 310414, upload-time = "2025-01-09T19:02:16.23Z" },
+]
+
+[[package]]
+name = "tree-sitter-metal"
+version = "0.1.4"
+source = { registry = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/" }
+dependencies = [
+    { name = "tree-sitter" },
+]
+sdist = { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/0f/44/3b15bdaef72316cfc09c22c66756a21156b1dc4736fc974353b2b9b040ee/tree_sitter_metal-0.1.4.tar.gz", hash = "sha256:48b7e494ec1a05e1f99089b7f8742db3a511f9ee51899056638082cb4ca03768", size = 1002778, upload-time = "2026-12-18T05:05:49.477Z" }
+wheels = [
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/f8/f5/38025b55c1fbcd309ec452cbca53ace0980e48622d5aecdbc8710295ca20/tree_sitter_metal-0.1.4-cp37-abi3-macosx_10_13_x86_64.whl", hash = "sha256:66363bd87f27c1821e5757e38a18513f6c951605bed93b2750711e843230836b", size = 292102, upload-time = "2026-12-18T05:05:39.117Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/25/50/8f347cc5f763ab9556e5dfeca7b25ba5eac898ff59dafe0cdb6dd2ecb346/tree_sitter_metal-0.1.4-cp37-abi3-macosx_11_0_arm64.whl", hash = "sha256:bc7129f0a95d78abdd7fe94bbbcb4a76f59eaceea3da2a1771f3b810f9857e9f", size = 321404, upload-time = "2026-12-18T05:05:40.462Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/48/ee/d8cda7f4b119da8b09821c8ecf473b5da0e547903f7f7a85368a53fb6c95/tree_sitter_metal-0.1.4-cp37-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:09f150abc13d6f6bfb51c7d78e379d472e058073fbc3f6bc8dc15b1f752ebd81", size = 342303, upload-time = "2026-12-18T05:05:41.914Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/38/b0/52f89f88e8e1b479510dec25d801db85589a578f868033d940685ad52a71/tree_sitter_metal-0.1.4-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:890290927f0f3582ee0356188e0767080a3c621eabd5b667682df3c65b5777b4", size = 322505, upload-time = "2026-12-18T05:05:43.018Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/0e/71/5c0eacb88001b4a1edd6ac7a63346eb85e8a423793c06f227e483be18543/tree_sitter_metal-0.1.4-cp37-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ef9cc693904b8e17aef1d34411e80a53298f1c364bdd9bfe9a476eb952ba2c23", size = 312574, upload-time = "2026-12-18T05:05:44.48Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/88/0e/03f66e554f51e7e4b30c9fe5f9013353a042fbda863af3c70739188f0fb6/tree_sitter_metal-0.1.4-cp37-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:cbcc43f731039cb1283abf28b58a24c0e54238ae4a762eaf05a7906c392590bc", size = 314133, upload-time = "2026-12-18T05:05:45.818Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/04/81/002c9a30e9842e4ea1d68e2ed8de2624138a01fa0312ad60b2edf8d5ea21/tree_sitter_metal-0.1.4-cp37-abi3-win32.whl", hash = "sha256:644558226db74a1e4e1e6280a401f48862a04a1c5785ed4fb242c468fbc05834", size = 295090, upload-time = "2026-12-18T05:05:46.916Z" },
+    { url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/packages/fe/2d/17e399ae86b44beaee92d32461aadb4d3dfd1bc91746710872eda35a87e9/tree_sitter_metal-0.1.4-cp37-abi3-win_amd64.whl", hash = "sha256:7f170c7cb5117d47a13ad5c49c5c7a182ca52778a27607215c2255f185100664", size = 293358, upload-time = "2026-12-18T05:05:48.124Z" },
 ]
 
 [[package]]

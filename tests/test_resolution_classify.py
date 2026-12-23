@@ -113,3 +113,79 @@ def test_find_call_cycles_filters_self_recursion():
     assert all(len(c) >= 2 for c in cycles)
     assert any(set(c) == {"a.py::g", "a.py::h"} for c in cycles)
     assert not any(c == ["a.py::f"] for c in cycles)
+
+
+def test_unresolved_samples_deduplicated_and_prioritizes_internal_receiver(
+    tmp_path: Path,
+):
+    from codegraph_gen.builder import build_graph
+    from codegraph_gen.schema import EdgeSchema, ExtractionResult, NodeSchema
+
+    ext = ExtractionResult(
+        nodes=[
+            NodeSchema(
+                id="app.py",
+                label="app.py",
+                type="file",
+                source_file="app.py",
+                line_start=1,
+                line_end=10,
+                signature="file app.py",
+            ),
+            NodeSchema(
+                id="app.py::Svc",
+                label="Svc",
+                type="class",
+                source_file="app.py",
+                line_start=2,
+                line_end=10,
+                signature="class Svc",
+            ),
+            NodeSchema(
+                id="app.py::Svc.work",
+                label="work",
+                type="method",
+                source_file="app.py",
+                line_start=3,
+                line_end=10,
+                signature="def work(self)",
+                local_bindings={"self": "Svc"},
+            ),
+        ],
+        edges=[
+            EdgeSchema(source="app.py", target="app.py::Svc", relation="contains"),
+            EdgeSchema(
+                source="app.py::Svc", target="app.py::Svc.work", relation="contains"
+            ),
+            # Repeated builtin call 5 times
+            *[
+                EdgeSchema(
+                    source="app.py::Svc.work", target="data.get", relation="calls"
+                )
+                for _ in range(5)
+            ],
+            # External attribute call 4 times
+            *[
+                EdgeSchema(
+                    source="app.py::Svc.work", target="ext.fetch", relation="calls"
+                )
+                for _ in range(4)
+            ],
+            # Internal receiver attribute call once (should sort ahead of ext.fetch)
+            EdgeSchema(
+                source="app.py::Svc.work", target="self.missing_hook", relation="calls"
+            ),
+        ],
+    )
+    G = build_graph([ext], tmp_path)
+    stats = G.graph["resolution_stats"]
+
+    builtin_samples = [s for s in stats.unresolved_samples if s["target"] == "data.get"]
+    assert len(builtin_samples) == 1
+    assert builtin_samples[0]["count"] == 5
+
+    attr_targets = [
+        s["target"] for s in stats.unresolved_samples if s["category"] == "attribute"
+    ]
+    assert attr_targets[0] == "self.missing_hook"
+    assert "ext.fetch" in attr_targets

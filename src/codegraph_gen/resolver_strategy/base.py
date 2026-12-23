@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import ClassVar
 
 _DEFAULT_COMMON_BUILTIN_METHODS: frozenset[str] = frozenset(
     {
@@ -74,24 +75,59 @@ _DEFAULT_COMMON_BUILTIN_METHODS: frozenset[str] = frozenset(
 )
 
 
-class LanguageResolverStrategy(ABC):
+@dataclass(frozen=True)
+class LanguageSpec:
+    """Immutable metadata describing a supported language."""
+
+    name: str
+    file_extensions: frozenset[str]
+    display_name: str = ""
+    code_fence_lang: str = ""
+    import_search_suffixes: tuple[str, ...] = ()
+    builtin_functions: frozenset[str] = frozenset()
+    stdlib_modules: frozenset[str] = frozenset()
+
     @property
-    @abstractmethod
+    def effective_display_name(self) -> str:
+        return self.display_name or self.name.capitalize()
+
+    @property
+    def effective_code_fence_lang(self) -> str:
+        return self.code_fence_lang or self.name
+
+    @property
+    def effective_import_suffixes(self) -> tuple[str, ...]:
+        return self.import_search_suffixes or tuple(sorted(self.file_extensions))
+
+
+class LanguageResolverStrategy:
+    """Language-specific symbol resolution behavior paired with an immutable LanguageSpec."""
+
+    spec: ClassVar[LanguageSpec]
+
+    @property
     def name(self) -> str:
-        pass
+        return self.spec.name
 
     @property
-    @abstractmethod
-    def file_extensions(self) -> set[str]:
-        pass
+    def display_name(self) -> str:
+        return self.spec.effective_display_name
 
     @property
-    def builtin_functions(self) -> set[str]:
-        return set()
+    def code_fence_lang(self) -> str:
+        return self.spec.effective_code_fence_lang
 
     @property
-    def stdlib_modules(self) -> set[str]:
-        return set()
+    def file_extensions(self) -> frozenset[str]:
+        return self.spec.file_extensions
+
+    @property
+    def builtin_functions(self) -> frozenset[str]:
+        return self.spec.builtin_functions
+
+    @property
+    def stdlib_modules(self) -> frozenset[str]:
+        return self.spec.stdlib_modules
 
     @property
     def common_builtin_methods(self) -> frozenset[str]:
@@ -101,8 +137,8 @@ class LanguageResolverStrategy(ABC):
         return name in self.common_builtin_methods
 
     @property
-    def import_search_suffixes(self) -> list[str]:
-        return list(self.file_extensions)
+    def import_search_suffixes(self) -> tuple[str, ...]:
+        return self.spec.effective_import_suffixes
 
     def is_builtin(self, symbol: str) -> bool:
         return symbol in self.builtin_functions

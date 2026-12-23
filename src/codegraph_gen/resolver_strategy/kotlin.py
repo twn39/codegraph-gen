@@ -1,42 +1,44 @@
 import re
 from typing import ClassVar
 
-from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy
+from codegraph_gen.resolver_strategy.base import LanguageResolverStrategy, LanguageSpec
 
 
 class KotlinStrategy(LanguageResolverStrategy):
-    name = "kotlin"
-    file_extensions: ClassVar[set[str]] = {".kt", ".kts"}
-    import_search_suffixes: ClassVar[list[str]] = [".kt", ".kts"]
-    builtin_functions: ClassVar[set[str]] = {
-        "print",
-        "println",
-        "listOf",
-        "mapOf",
-        "setOf",
-        "mutableListOf",
-        "mutableMapOf",
-        "mutableSetOf",
-        "arrayOf",
-        "emptyList",
-        "emptyMap",
-        "emptySet",
-        "run",
-        "let",
-        "also",
-        "apply",
-        "takeIf",
-        "takeUnless",
-        "repeat",
-        "require",
-        "check",
-        "error",
-    }
-    stdlib_modules: ClassVar[set[str]] = {
-        "java",
-        "kotlin",
-        "kotlinx",
-    }
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="kotlin",
+        display_name="Kotlin",
+        code_fence_lang="kotlin",
+        file_extensions=frozenset({".kt", ".kts"}),
+        import_search_suffixes=(".kt", ".kts"),
+        builtin_functions=frozenset(
+            {
+                "print",
+                "println",
+                "listOf",
+                "mapOf",
+                "setOf",
+                "mutableListOf",
+                "mutableMapOf",
+                "mutableSetOf",
+                "arrayOf",
+                "emptyList",
+                "emptyMap",
+                "emptySet",
+                "run",
+                "let",
+                "also",
+                "apply",
+                "takeIf",
+                "takeUnless",
+                "repeat",
+                "require",
+                "check",
+                "error",
+            }
+        ),
+        stdlib_modules=frozenset({"java", "kotlin", "kotlinx"}),
+    )
 
     def extract_return_type(self, signature: str) -> str | None:
         last_paren = signature.rfind(")")

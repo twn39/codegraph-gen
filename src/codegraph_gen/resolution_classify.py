@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from codegraph_gen.resolver_strategy import get_all_known_extensions
 from codegraph_gen.resolver_strategy.base import _DEFAULT_COMMON_BUILTIN_METHODS
 
 if TYPE_CHECKING:
@@ -26,27 +27,8 @@ CATEGORIES: tuple[ResolutionCategory, ...] = (
     "attribute",
 )
 
-_PATH_LIKE_SUFFIXES = (
-    ".py",
-    ".go",
-    ".rs",
-    ".ts",
-    ".tsx",
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".kt",
-    ".kts",
-    ".swift",
-    ".c",
-    ".h",
-    ".cpp",
-    ".cc",
-    ".cxx",
-    ".hpp",
-    ".ml",
-    ".mli",
+_PATH_LIKE_SUFFIXES: tuple[str, ...] = tuple(
+    sorted(set(get_all_known_extensions()) | {".jsx"})
 )
 
 

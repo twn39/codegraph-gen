@@ -3,7 +3,7 @@ from typing import ClassVar
 import networkx as nx
 
 from codegraph_gen.resolver import TypeResolver, extract_return_type_from_signature
-from codegraph_gen.resolver_strategy import LanguageResolverStrategy
+from codegraph_gen.resolver_strategy import LanguageResolverStrategy, LanguageSpec
 from codegraph_gen.schema import EdgeSchema, ExtractionResult, NodeSchema
 
 
@@ -334,9 +334,11 @@ def test_language_strategies():
 
 
 class DummyCustomStrategy(LanguageResolverStrategy):
-    name = "dummy"
-    file_extensions: ClassVar[set[str]] = {".dummy"}
-    import_search_suffixes: ClassVar[list[str]] = [".dummy"]
+    spec: ClassVar[LanguageSpec] = LanguageSpec(
+        name="dummy",
+        file_extensions=frozenset({".dummy"}),
+        import_search_suffixes=(".dummy",),
+    )
 
     def compute_transfer_type(
         self, resolved_target_type: str, resolved_target_id: str

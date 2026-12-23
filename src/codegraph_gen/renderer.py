@@ -10,9 +10,42 @@ from codegraph_gen.mermaid_util import (
     render_component_flowchart,
     render_node_call_graph_block,
 )
+from codegraph_gen.paths_util import is_test_path
+from codegraph_gen.resolver_strategy import get_code_fence_lang
 
 _NODE_CLEAN_RE = re.compile(r'[\\/.: *?#^[\]"<>|]+')
 _COMP_CLEAN_RE = re.compile(r'[\\/.: *?#^[\]"<>|()]+')
+_TOKEN_SPLIT_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+")
+_ENTRYPOINT_TOKENS: frozenset[str] = frozenset(
+    {"main", "cli", "app", "run", "serve", "server", "start", "entrypoint", "pipeline"}
+)
+_EXACT_ENTRYPOINT_NAMES: frozenset[str] = frozenset(
+    {"main", "cli", "app", "serve", "start", "run", "run_pipeline"}
+)
+
+
+def _select_entrypoints(G: nx.DiGraph, limit: int = 5) -> list[tuple[str, str]]:
+    """Select likely execution entrypoints using token boundaries and graph topology."""
+    candidates: list[tuple[tuple[int, int, int, str, str], str, str]] = []
+    for nid, ndata in G.nodes(data=True):
+        if ndata.get("type") not in ("function", "method"):
+            continue
+        label = str(ndata.get("label") or "")
+        sf = str(ndata.get("source_file") or "")
+        if not label or not sf or is_test_path(sf):
+            continue
+        if label.startswith(("_", "visit_")):
+            continue
+        tokens = {t.lower() for t in _TOKEN_SPLIT_RE.findall(label)}
+        if not (tokens & _ENTRYPOINT_TOKENS):
+            continue
+        out_deg = G.out_degree(nid)
+        in_deg = G.in_degree(nid)
+        exact = 1 if label.lower() in _EXACT_ENTRYPOINT_NAMES else 0
+        sort_key = (-exact, -(out_deg - in_deg), -out_deg, label.lower(), sf)
+        candidates.append((sort_key, label, sf))
+    candidates.sort(key=lambda item: item[0])
+    return [(label, sf) for _, label, sf in candidates[:limit]]
 
 
 @functools.lru_cache(maxsize=65536)
@@ -62,7 +95,7 @@ class MarkdownRenderer:
         return "\n".join(lines)
 
     def generate_architecture_description(self, G: nx.DiGraph) -> str:
-        """Dynamically generates an overall architecture description in Chinese."""
+        """Dynamically generates an overall architecture description."""
         file_nodes = [n for n, d in G.nodes(data=True) if d.get("type") == "file"]
 
         # 1. Group files by top-level directory
@@ -91,17 +124,12 @@ class MarkdownRenderer:
                     )
 
         # 2. Find core entry points
-        entry_nodes = []
-        for nid, ndata in G.nodes(data=True):
-            if ndata.get("type") in ("function", "method"):
-                name = ndata.get("label", "").lower()
-                if any(k in name for k in ("main", "app", "run", "cli", "serve")):
-                    entry_nodes.append((ndata.get("label"), ndata.get("source_file")))
+        entry_nodes = _select_entrypoints(G, limit=5)
 
         entry_desc_lines = []
         if entry_nodes:
             entry_desc_lines.append("### Core Execution Entrypoints")
-            for name, sf in entry_nodes[:5]:
+            for name, sf in entry_nodes:
                 entry_desc_lines.append(
                     f"- `{name}` (defined in [{sf}](nodes/{get_node_filename(sf)}))"
                 )
@@ -143,19 +171,7 @@ class MarkdownRenderer:
 
         # Determine language for signature codeblock
         lang_ext = Path(sf).suffix.lower() if sf else ""
-        lang_map = {
-            ".py": "python",
-            ".js": "javascript",
-            ".ts": "typescript",
-            ".tsx": "typescript",
-            ".go": "go",
-            ".rs": "rust",
-            ".swift": "swift",
-            ".kt": "kotlin",
-            ".kts": "kotlin",
-            ".dart": "dart",
-        }
-        code_lang = lang_map.get(lang_ext, "")
+        code_lang = get_code_fence_lang(lang_ext) if lang_ext else ""
 
         lines = [
             "---",
@@ -439,13 +455,14 @@ class MarkdownRenderer:
                     "classified as internal / external / builtin / attribute:"
                 ),
                 "",
-                "| Category | Relation | Source | Target |",
-                "|---|---|---|---|",
+                "| Category | Relation | Source | Target | Count |",
+                "|---|---|---|---|---|",
             ]
             for sample in analysis.resolution.unresolved_samples[:20]:
+                count = sample.get("count", 1)
                 readme_lines.append(
                     f"| `{sample.get('category', '?')}` | `{sample.get('relation')}` | "
-                    f"`{sample.get('source')}` | `{sample.get('target')}` |"
+                    f"`{sample.get('source')}` | `{sample.get('target')}` | {count} |"
                 )
 
         readme_lines += [

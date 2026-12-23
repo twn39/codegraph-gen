@@ -5,6 +5,10 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
+from codegraph_gen.resolver_strategy import (
+    get_all_known_extensions,
+    get_language_extensions,
+)
 from codegraph_gen.schema import ExtractionResult
 
 logger = logging.getLogger(__name__)
@@ -46,22 +50,10 @@ DEFAULT_EXCLUSIONS = {
 }
 
 
-# Mapping of supported languages to file extensions
-LANGUAGE_EXTENSIONS = {
-    "python": {".py"},
-    "javascript": {".js", ".mjs", ".cjs"},
-    "typescript": {".ts", ".tsx"},
-    "kotlin": {".kt", ".kts"},
-    "go": {".go"},
-    "rust": {".rs"},
-    "swift": {".swift"},
-    "c": {".c", ".h"},
-    "cpp": {".cpp", ".cc", ".cxx", ".hpp", ".hxx"},
-    "ocaml": {".ml", ".mli"},
-    "dart": {".dart"},
-}
+# Mapping of supported languages to file extensions (derived from LanguageSpec SSOT)
+LANGUAGE_EXTENSIONS: dict[str, set[str]] = get_language_extensions()
 
-ALL_EXTENSIONS = {ext for exts in LANGUAGE_EXTENSIONS.values() for ext in exts}
+ALL_EXTENSIONS: set[str] = set(get_all_known_extensions())
 
 
 class CacheEntry(BaseModel):

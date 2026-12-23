@@ -207,6 +207,101 @@ def test_max_internal_unresolved_edges_gate(tmp_path: Path):
         _enforce_quality_gates(config, stats)
 
 
+def test_component_names_and_filenames_are_unique_on_hub_collision():
+    from codegraph_gen.renderer import get_component_filename
+
+    G = nx.DiGraph()
+    # Two disconnected parser modules under the same directory, each centered on `parse_file`
+    for mod, cls_name in [("alpha.py", "AlphaParser"), ("beta.py", "BetaParser")]:
+        sf = f"pkg/parser/{mod}"
+        G.add_node(sf, label=mod, type="file", source_file=sf)
+        G.add_node(f"{sf}::{cls_name}", label=cls_name, type="class", source_file=sf)
+        G.add_node(
+            f"{sf}::{cls_name}.parse_file",
+            label="parse_file",
+            type="method",
+            source_file=sf,
+        )
+        G.add_node(f"{sf}::h1", label="h1", type="function", source_file=sf)
+        G.add_node(f"{sf}::h2", label="h2", type="function", source_file=sf)
+        G.add_edge(sf, f"{sf}::{cls_name}", relation="contains")
+        G.add_edge(
+            f"{sf}::{cls_name}", f"{sf}::{cls_name}.parse_file", relation="contains"
+        )
+        G.add_edge(f"{sf}::{cls_name}.parse_file", f"{sf}::h1", relation="calls")
+        G.add_edge(f"{sf}::{cls_name}.parse_file", f"{sf}::h2", relation="calls")
+
+    components, _, names = detect_components(G, naming_mode="hybrid")
+    assert len(components) == 2
+    assert len(set(names.values())) == len(components)
+    filenames = {get_component_filename(n).lower() for n in names.values()}
+    assert len(filenames) == len(components)
+    assert all("(parse_file) (parse_file)" not in n for n in names.values())
+
+
+def test_select_entrypoints_avoids_substring_false_positives():
+    from codegraph_gen.renderer import _select_entrypoints
+
+    G = nx.DiGraph()
+    nodes = [
+        (
+            "src/parser/ocaml.py::visit_application_expression",
+            "visit_application_expression",
+            "method",
+            "src/parser/ocaml.py",
+        ),
+        (
+            "tests/test_app.py::test_run_app",
+            "test_run_app",
+            "function",
+            "tests/test_app.py",
+        ),
+        ("src/cli.py::main", "main", "function", "src/cli.py"),
+        ("src/engine.py::run_pipeline", "run_pipeline", "method", "src/engine.py"),
+        ("src/cli.py::_run_internal", "_run_internal", "function", "src/cli.py"),
+        ("src/helper.py::work", "work", "function", "src/helper.py"),
+    ]
+    for nid, label, ntype, sf in nodes:
+        G.add_node(nid, label=label, type=ntype, source_file=sf)
+    G.add_edge("src/cli.py::main", "src/engine.py::run_pipeline", relation="calls")
+    G.add_edge("src/engine.py::run_pipeline", "src/helper.py::work", relation="calls")
+
+    picked = _select_entrypoints(G, limit=5)
+    labels = [label for label, _ in picked]
+    assert "visit_application_expression" not in labels
+    assert "test_run_app" not in labels
+    assert "_run_internal" not in labels
+    assert labels[:2] == ["main", "run_pipeline"] or set(labels[:2]) == {
+        "main",
+        "run_pipeline",
+    }
+
+
+def test_production_cohesion_not_diluted_by_attached_tests_and_ignores_self_loops():
+    G_prod = nx.DiGraph()
+    G_prod.add_node("pkg/a.py", label="a.py", type="file", source_file="pkg/a.py")
+    G_prod.add_node(
+        "pkg/a.py::Alpha", label="Alpha", type="class", source_file="pkg/a.py"
+    )
+    G_prod.add_edge("pkg/a.py", "pkg/a.py::Alpha", relation="contains")
+    G_prod.add_edge("pkg/a.py::Alpha", "pkg/a.py::Alpha", relation="calls")
+
+    _, prod_cohesion, _ = detect_components(G_prod, exclude_tests_from_clustering=True)
+
+    G_with_tests = G_prod.copy()
+    for i in range(6):
+        tid = f"tests/test_a.py::test_{i}"
+        G_with_tests.add_node(
+            tid, label=f"test_{i}", type="function", source_file="tests/test_a.py"
+        )
+        G_with_tests.add_edge(tid, "pkg/a.py::Alpha", relation="calls")
+
+    _, attached_cohesion, _ = detect_components(
+        G_with_tests, exclude_tests_from_clustering=True
+    )
+    assert attached_cohesion[1] == prod_cohesion[1]
+
+
 def test_go_emit_symbol_parent_for_methods(tmp_path: Path):
     path = tmp_path / "s.go"
     path.write_text(

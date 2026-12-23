@@ -25,6 +25,61 @@ class CCppVisitor(VisitorMixin):
         super().__init__(ctx, parser)
         self.file_node_id = ctx.rel_path
         self.defined_ids = {ctx.rel_path}
+        self._nodes_by_id: dict[str, NodeSchema] = {}
+
+    def add_node(self, node: NodeSchema) -> None:
+        super().add_node(node)
+        self._nodes_by_id[node.id] = node
+
+    def _record_local_binding(self, var_name: str, type_name: str) -> None:
+        owner = self._nodes_by_id.get(self.get_current_parent_id())
+        if owner is not None:
+            owner.local_bindings[var_name] = type_name
+
+    def _extract_declared_type(self, node: tree_sitter.Node) -> str:
+        type_node = node.child_by_field_name("type")
+        if type_node is None:
+            return ""
+        if type_node.type in (
+            "type_identifier",
+            "qualified_identifier",
+            "template_type",
+        ):
+            raw = self.get_text(type_node)
+            if "<" in raw:
+                raw = raw.split("<", 1)[0].strip()
+            return raw.rsplit("::", 1)[-1]
+        return ""
+
+    def visit_parameter_declaration(self, node: tree_sitter.Node) -> None:
+        type_name = self._extract_declared_type(node)
+        declarator = node.child_by_field_name("declarator")
+        if type_name and declarator:
+            var_name = self.parser._get_declarator_name(declarator, self.source)
+            if var_name:
+                self._record_local_binding(var_name, type_name)
+        self.generic_visit(node)
+
+    def visit_declaration(self, node: tree_sitter.Node) -> None:
+        type_name = self._extract_declared_type(node)
+        if type_name:
+            for child in node.children:
+                if child.type == "init_declarator":
+                    decl = child.child_by_field_name("declarator")
+                    var_name = self.parser._get_declarator_name(decl, self.source)
+                    if var_name:
+                        self._record_local_binding(var_name, type_name)
+                elif child.type in (
+                    "identifier",
+                    "pointer_declarator",
+                    "reference_declarator",
+                    "array_declarator",
+                    "attributed_declarator",
+                ):
+                    var_name = self.parser._get_declarator_name(child, self.source)
+                    if var_name:
+                        self._record_local_binding(var_name, type_name)
+        self.generic_visit(node)
 
     def visit_class_specifier(self, node: tree_sitter.Node) -> None:
         self._visit_specifier(node, "class_specifier")
@@ -180,8 +235,12 @@ class CCppVisitor(VisitorMixin):
 
 class CCppParser(BaseParser):
     def __init__(self, lang_module):
-        lang_ptr: object = lang_module.language()
-        self.language = tree_sitter.Language(lang_ptr)
+        raw_lang: object = lang_module.language()
+        self.language = (
+            raw_lang
+            if isinstance(raw_lang, tree_sitter.Language)
+            else tree_sitter.Language(raw_lang)
+        )
         self.parser = tree_sitter.Parser(self.language)
 
     def _get_declarator_name(self, node, source: bytes) -> str:
@@ -202,6 +261,7 @@ class CCppParser(BaseParser):
                 "reference_declarator",
                 "parenthesized_declarator",
                 "array_declarator",
+                "attributed_declarator",
             )
             or node.type == "function_declarator"
         ):
