@@ -1,6 +1,6 @@
 [project]
 name = "codegraph-gen"
-version = "1.7.0"
+version = "1.8.0"
 description = "AST-based codebase knowledge graph generator in Markdown"
 readme = "README.md"
 authors = [
@@ -55,7 +55,6 @@ dependencies = [
 
 [project.optional-dependencies]
 viz = [
-    "plotly>=5.0.0",
     "numpy>=1.20.0",
 ]
 
@@ -64,14 +63,13 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.17.0",
     "ty>=1.5.0",
-    "plotly>=5.0.0",
     "numpy>=1.20.0",
 ]
 
 [project.urls]
-Homepage = "https://github.com/twn39/codegraph"
-Repository = "https://github.com/twn39/codegraph"
-Issues = "https://github.com/twn39/codegraph/issues"
+Homepage = "https://github.com/twn39/codegraph-gen"
+Repository = "https://github.com/twn39/codegraph-gen"
+Issues = "https://github.com/twn39/codegraph-gen/issues"
 
 [project.scripts]
 codegraph = "codegraph_gen.__main__:main"

@@ -149,7 +149,6 @@ def test_discover_files_glob_exclusions(tmp_path: Path):
 def test_visualizer_consumes_graph_json_without_cache(tmp_path: Path):
     import pytest
 
-    pytest.importorskip("plotly")
     pytest.importorskip("numpy")
 
     from codegraph_gen.visualizer import generate_visualization

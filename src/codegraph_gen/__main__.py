@@ -25,7 +25,7 @@ try:
 
     __version__ = version("codegraph-gen")
 except PackageNotFoundError:
-    __version__ = "1.7.0"
+    __version__ = "1.8.0"
 
 
 @click.group()
