@@ -30,6 +30,8 @@ def make_test_context(
     graph_nodes=None,
     global_symbol_map=None,
     return_types=None,
+    class_ancestors=None,
+    parent_of=None,
 ):
     strategy = get_strategy_by_name(strategy_name)
     scope = FileSymbolScope(source_file, strategy_name)
@@ -74,6 +76,8 @@ def make_test_context(
             {k: tuple(v) for k, v in dir_to_symbols.items()}
         ),
         file_to_nodes=MappingProxyType({k: tuple(v) for k, v in file_to_nodes.items()}),
+        class_ancestors=MappingProxyType(class_ancestors or {}),
+        parent_of=MappingProxyType(parent_of or {}),
     )
 
 
@@ -304,3 +308,137 @@ def test_resolve_global_fallback_stdlib_and_external_imports():
         graph_nodes=graph_nodes,
     )
     assert resolve_global_fallback(ctx) is None
+
+
+def test_resolve_self_reference_via_mro_and_field_projection():
+    graph_nodes = {
+        "base.py::Mixin": {
+            "type": "class",
+            "label": "Mixin",
+            "source_file": "base.py",
+            "local_bindings": {"client": "Client"},
+        },
+        "base.py::Mixin.get_text": {
+            "type": "method",
+            "label": "get_text",
+            "source_file": "base.py",
+        },
+        "client.py::Client": {
+            "type": "class",
+            "label": "Client",
+            "source_file": "client.py",
+        },
+        "client.py::Client.send": {
+            "type": "method",
+            "label": "send",
+            "source_file": "client.py",
+        },
+        "sub.py::Child": {
+            "type": "class",
+            "label": "Child",
+            "source_file": "sub.py",
+            "local_bindings": {},
+        },
+        "sub.py::Child.run": {
+            "type": "method",
+            "label": "run",
+            "source_file": "sub.py",
+        },
+    }
+    ancestors = {"sub.py::Child": ("base.py::Mixin",)}
+    parent_of = {"sub.py::Child.run": "sub.py::Child"}
+
+    ctx_method = make_test_context(
+        caller_id="sub.py::Child.run",
+        source_file="sub.py",
+        callee_name="self.get_text",
+        parts=("self", "get_text"),
+        node_ids=set(graph_nodes.keys()),
+        graph_nodes=graph_nodes,
+        class_ancestors=ancestors,
+        parent_of=parent_of,
+    )
+    assert resolve_self_reference(ctx_method) == "base.py::Mixin.get_text"
+
+    ctx_field = make_test_context(
+        caller_id="sub.py::Child.run",
+        source_file="sub.py",
+        callee_name="self.client.send",
+        parts=("self", "client", "send"),
+        node_ids=set(graph_nodes.keys()),
+        graph_nodes=graph_nodes,
+        class_ancestors=ancestors,
+        parent_of=parent_of,
+    )
+    assert resolve_self_reference(ctx_field) == "client.py::Client.send"
+
+
+def test_resolve_lexical_closure_binding_and_nested_scopes():
+    graph_nodes = {
+        "app.py::Client": {"type": "class", "label": "Client", "source_file": "app.py"},
+        "app.py::Client.send": {
+            "type": "method",
+            "label": "send",
+            "source_file": "app.py",
+        },
+        "app.py::App": {"type": "class", "label": "App", "source_file": "app.py"},
+        "app.py::App.run": {
+            "type": "method",
+            "label": "run",
+            "source_file": "app.py",
+            "local_bindings": {"cli": "Client"},
+        },
+        "app.py::App.run.worker": {
+            "type": "function",
+            "label": "worker",
+            "source_file": "app.py",
+            "local_bindings": {},
+        },
+        "app.py::App.run.helper": {
+            "type": "function",
+            "label": "helper",
+            "source_file": "app.py",
+            "local_bindings": {},
+        },
+    }
+    parent_of = {
+        "app.py::App.run": "app.py::App",
+        "app.py::App.run.worker": "app.py::App.run",
+        "app.py::App.run.helper": "app.py::App.run",
+    }
+
+    # Nested function resolves outer method's typed local binding without copying state
+    ctx_closure = make_test_context(
+        caller_id="app.py::App.run.worker",
+        source_file="app.py",
+        callee_name="cli.send",
+        parts=("cli", "send"),
+        node_ids=set(graph_nodes.keys()),
+        graph_nodes=graph_nodes,
+        parent_of=parent_of,
+    )
+    assert resolve_local_binding(ctx_closure) == "app.py::Client.send"
+
+    # Outer method resolves its own nested function
+    ctx_child = make_test_context(
+        caller_id="app.py::App.run",
+        source_file="app.py",
+        callee_name="worker",
+        parts=("worker",),
+        node_ids=set(graph_nodes.keys()),
+        graph_nodes=graph_nodes,
+        parent_of=parent_of,
+    )
+    assert resolve_current_class(ctx_child) == "app.py::App.run.worker"
+
+    # Nested function resolves sibling nested function
+    ctx_sibling = make_test_context(
+        caller_id="app.py::App.run.worker",
+        source_file="app.py",
+        callee_name="helper",
+        parts=("helper",),
+        node_ids=set(graph_nodes.keys()),
+        graph_nodes=graph_nodes,
+        parent_of=parent_of,
+    )
+    assert resolve_current_class(ctx_sibling) == "app.py::App.run.helper"

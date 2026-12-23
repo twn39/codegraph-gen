@@ -1,12 +1,17 @@
 import logging
 from collections import Counter, deque
+from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
 import networkx as nx
 
 from codegraph_gen.resolver_context import ResolutionContext, _StopResolution
-from codegraph_gen.resolver_steps import DEFAULT_RESOLVER_CHAIN, ResolverFn
+from codegraph_gen.resolver_steps import (
+    DEFAULT_RESOLVER_CHAIN,
+    ResolverFn,
+    _lookup_class_id,
+)
 from codegraph_gen.resolver_strategy import (
     LanguageResolverStrategy,
     get_strategy_by_name,
@@ -21,6 +26,72 @@ logger = logging.getLogger(__name__)
 def extract_return_type_from_signature(signature: str, language: str) -> str | None:
     strategy = get_strategy_by_name(language)
     return strategy.extract_return_type(signature)
+
+
+def _compute_class_ancestors(
+    class_parents: Mapping[str, tuple[str, ...]],
+) -> dict[str, tuple[str, ...]]:
+    """Precompute immutable MRO ancestor tuples (excluding self) via C3 with DFS fallback."""
+    memo: dict[str, tuple[str, ...]] = {}
+
+    def _dfs_fallback(start: str) -> tuple[str, ...]:
+        order: list[str] = []
+        seen: set[str] = {start}
+        stack = list(reversed(class_parents.get(start, ())))
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            order.append(cur)
+            for p in reversed(class_parents.get(cur, ())):
+                if p not in seen:
+                    stack.append(p)
+        return tuple(order)
+
+    def _c3(cid: str, visiting: set[str]) -> list[str] | None:
+        if cid in memo:
+            return [cid, *memo[cid]]
+        if cid in visiting:
+            return None
+        parents = class_parents.get(cid, ())
+        if not parents:
+            memo[cid] = ()
+            return [cid]
+        visiting.add(cid)
+        seqs: list[list[str]] = []
+        for p in parents:
+            lin = _c3(p, visiting)
+            if lin is None:
+                visiting.remove(cid)
+                return None
+            seqs.append(list(lin))
+        visiting.remove(cid)
+        seqs.append(list(parents))
+        result = [cid]
+        while True:
+            seqs = [s for s in seqs if s]
+            if not seqs:
+                memo[cid] = tuple(result[1:])
+                return result
+            head: str | None = None
+            for seq in seqs:
+                cand = seq[0]
+                if not any(cand in other[1:] for other in seqs):
+                    head = cand
+                    break
+            if head is None:
+                return None
+            result.append(head)
+            for seq in seqs:
+                if seq[0] == head:
+                    seq.pop(0)
+
+    ancestors: dict[str, tuple[str, ...]] = {}
+    for cid in class_parents:
+        lin = _c3(cid, set())
+        ancestors[cid] = tuple(lin[1:]) if lin is not None else _dfs_fallback(cid)
+    return ancestors
 
 
 class WorklistFixpointSolver:
@@ -53,6 +124,19 @@ class WorklistFixpointSolver:
                     main_symbol = parts[0]
                     if main_symbol in local_bindings and main_symbol != var_name:
                         self.add_dependency(nid, main_symbol, nid, var_name)
+                    elif main_symbol != var_name:
+                        # Wire closure dependencies on enclosing function variables
+                        cur = self.resolver.parent_of.get(nid)
+                        seen: set[str] = {nid}
+                        while cur and cur not in seen and cur in self.resolver.G.nodes:
+                            seen.add(cur)
+                            cur_data = self.resolver.G.nodes[cur]
+                            if cur_data.get("type") not in ("function", "method"):
+                                break
+                            if main_symbol in cur_data.get("local_bindings", {}):
+                                self.add_dependency(cur, main_symbol, nid, var_name)
+                                break
+                            cur = self.resolver.parent_of.get(cur)
 
     def add_dependency(
         self, src_nid: str, src_var: str, tgt_nid: str, tgt_var: str
@@ -216,6 +300,8 @@ class TypeResolver:
         self.methods_by_class: dict[str, dict[str, str]] = {}
         self.dir_to_symbols: dict[str, list[str]] = {}
         self.file_to_nodes: dict[str, list[str]] = {}
+        self.parent_of: dict[str, str] = {}
+        self.class_ancestors: dict[str, tuple[str, ...]] = {}
 
         self._initialize_scopes()
 
@@ -232,6 +318,8 @@ class TypeResolver:
         self.file_to_nodes_proxy = MappingProxyType(
             {k: tuple(v) for k, v in self.file_to_nodes.items()}
         )
+        self.parent_of_proxy = MappingProxyType(self.parent_of)
+        self.class_ancestors_proxy = MappingProxyType(self.class_ancestors)
 
     def _initialize_scopes(self) -> None:
         # Detect languages and load strategies
@@ -241,6 +329,25 @@ class TypeResolver:
                 self.file_strategies[nid] = strategy
                 self.file_languages[nid] = strategy.name
                 self.scopes[nid] = FileSymbolScope(nid, strategy.name)
+
+        # Build containment parent map from contains edges before indexing methods
+        for ext in self.extractions:
+            for edge in ext.edges:
+                if (
+                    edge.relation == "contains"
+                    and edge.source in self.node_ids
+                    and edge.target in self.node_ids
+                ):
+                    self.parent_of[edge.target] = edge.source
+
+        _class_like_types = (
+            "class",
+            "struct",
+            "interface",
+            "enum",
+            "trait",
+            "protocol",
+        )
 
         # Populate declared, global symbols, return types and lookup indices
         for nid, data in self.G.nodes(data=True):
@@ -268,12 +375,22 @@ class TypeResolver:
                     self.scopes[sf].declared_symbols[label] = nid
 
                 if ntype in ("function", "method"):
-                    if "." in nid:
-                        parent_class = nid.rsplit(".", 1)[0]
-                        if label:
-                            self.methods_by_class.setdefault(parent_class, {})[
-                                label
-                            ] = nid
+                    parent_nid = self.parent_of.get(nid)
+                    if parent_nid is None and "." in nid:
+                        parent_nid = nid.rsplit(".", 1)[0]
+                    if (
+                        parent_nid
+                        and label
+                        and (
+                            ntype == "method"
+                            or (
+                                parent_nid in self.G.nodes
+                                and self.G.nodes[parent_nid].get("type")
+                                in _class_like_types
+                            )
+                        )
+                    ):
+                        self.methods_by_class.setdefault(parent_nid, {})[label] = nid
 
                     if sf:
                         strategy = self.file_strategies.get(
@@ -324,6 +441,39 @@ class TypeResolver:
                                 target_file_id,
                                 stem,
                             )
+
+        # Precompute flattened MRO ancestor tuples from inherits/implements edges
+        raw_parents: dict[str, list[str]] = {}
+        for ext in self.extractions:
+            for edge in ext.edges:
+                if edge.relation not in ("inherits", "implements"):
+                    continue
+                if edge.source not in self.node_ids:
+                    continue
+                src_file = self.G.nodes[edge.source].get("source_file", "")
+                scope = self.scopes.get(src_file)
+                if scope is None:
+                    continue
+                strategy = self.file_strategies.get(
+                    src_file, get_strategy_for_file(src_file)
+                )
+                parent_id = _lookup_class_id(
+                    edge.target,
+                    source_file=src_file,
+                    scope=scope,
+                    node_ids=self.node_ids_frozen,
+                    graph_nodes=self.G.nodes,
+                    strategy=strategy,
+                    class_like_symbols=self.class_like_symbols,
+                )
+                if parent_id and parent_id != edge.source:
+                    plist = raw_parents.setdefault(edge.source, [])
+                    if parent_id not in plist:
+                        plist.append(parent_id)
+
+        self.class_ancestors = _compute_class_ancestors(
+            {cid: tuple(parents) for cid, parents in raw_parents.items()}
+        )
 
     def resolve_import_to_file_node(self, source_file: str, target: str) -> str | None:
         strategy = self.file_strategies.get(
@@ -424,6 +574,8 @@ class TypeResolver:
             methods_by_class=self.methods_by_class_proxy,
             dir_to_symbols=self.dir_to_symbols_proxy,
             file_to_nodes=self.file_to_nodes_proxy,
+            class_ancestors=self.class_ancestors_proxy,
+            parent_of=self.parent_of_proxy,
         )
 
         resolver_chain = (
@@ -438,6 +590,19 @@ class TypeResolver:
             if result is not None:
                 return result
         return None
+
+    def _has_lexical_local_binding(self, nid: str, name: str) -> bool:
+        cur: str | None = nid
+        seen: set[str] = set()
+        while cur and cur not in seen and cur in self.G.nodes:
+            seen.add(cur)
+            ndata = self.G.nodes[cur]
+            if cur != nid and ndata.get("type") not in ("function", "method"):
+                break
+            if name in ndata.get("local_bindings", {}):
+                return True
+            cur = self.parent_of.get(cur)
+        return False
 
     def propagate_types(self) -> None:
         solver = WorklistFixpointSolver(self)
@@ -502,7 +667,7 @@ class TypeResolver:
 
                 ok = bool(resolved_tgt and resolved_tgt in self.node_ids)
                 caller_bindings = self.G.nodes[src].get("local_bindings", {})
-                is_local = tgt in caller_bindings
+                is_local = self._has_lexical_local_binding(src, tgt)
                 category = classify_edge_attempt(
                     relation=rel,
                     target=tgt,

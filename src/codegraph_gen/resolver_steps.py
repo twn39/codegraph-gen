@@ -33,6 +33,76 @@ logger = logging.getLogger(__name__)
 # Type alias for a single resolution step
 ResolverFn = Callable[[ResolutionContext], "str | _StopResolution | None"]
 
+_CLASS_LIKE_TYPES: tuple[str, ...] = (
+    "class",
+    "struct",
+    "interface",
+    "enum",
+    "trait",
+    "protocol",
+)
+
+
+def _iter_enclosing_scopes(
+    caller_id: str,
+    parent_of,
+    graph_nodes,
+):
+    """Yield caller_id and each enclosing non-file lexical scope via parent_of."""
+    cur: str | None = caller_id
+    seen: set[str] = set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        if cur in graph_nodes and graph_nodes[cur].get("type") == "file":
+            break
+        yield cur
+        nxt = parent_of.get(cur) if parent_of else None
+        if nxt is None and "::" in cur:
+            file_part, sym_part = cur.split("::", 1)
+            if "." in sym_part:
+                nxt = f"{file_part}::{sym_part.rsplit('.', 1)[0]}"
+        cur = nxt
+
+
+def _find_enclosing_class_id(
+    caller_id: str,
+    parent_of,
+    graph_nodes,
+) -> str | None:
+    """Locate the nearest enclosing class-like node ID for caller_id."""
+    for scope_id in _iter_enclosing_scopes(caller_id, parent_of, graph_nodes):
+        if (
+            scope_id in graph_nodes
+            and graph_nodes[scope_id].get("type") in _CLASS_LIKE_TYPES
+        ):
+            return scope_id
+    # Sparse fallback for unit tests constructed without graph_nodes metadata
+    if "::" in caller_id:
+        file_part, sym_part = caller_id.split("::", 1)
+        if "." in sym_part:
+            return f"{file_part}::{sym_part.rsplit('.', 1)[0]}"
+    return None
+
+
+def _lookup_lexical_binding(ctx: ResolutionContext) -> str | None:
+    """Look up ctx.main_symbol in caller's local_bindings or enclosing function scopes."""
+    if ctx.main_symbol in ctx.local_bindings:
+        return ctx.local_bindings[ctx.main_symbol]
+    for scope_id in _iter_enclosing_scopes(
+        ctx.caller_id, ctx.parent_of, ctx.graph_nodes
+    ):
+        if scope_id == ctx.caller_id:
+            continue
+        if scope_id not in ctx.graph_nodes:
+            break
+        sdata = ctx.graph_nodes[scope_id]
+        if sdata.get("type") not in ("function", "method"):
+            break
+        bindings = sdata.get("local_bindings", {})
+        if ctx.main_symbol in bindings:
+            return bindings[ctx.main_symbol]
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Step 1 — Builtin / Stdlib guard
@@ -56,24 +126,25 @@ def guard_builtin(ctx: ResolutionContext) -> str | _StopResolution | None:
 
 def resolve_local_binding(ctx: ResolutionContext) -> str | _StopResolution | None:
     """
-    Resolve ``foo.bar()`` where ``foo`` is a typed local variable
-    (i.e. ``foo`` appears in ``local_bindings`` with a type annotation).
+    Resolve ``foo.bar()`` where ``foo`` is a typed local variable in the caller
+    or an enclosing function closure.
 
-    If ``foo`` is in ``local_bindings``:
+    If ``foo`` is bound:
     - If ``len(ctx.parts) <= 1``, this is a direct invocation of a local variable or
       parameter (e.g. ``callback()``, ``get_text(node)``). Lexical scope shadows any
       outer or global symbol, so return STOP immediately to prevent fallback guessing.
     - If ``len(ctx.parts) > 1``, resolve the member access on the receiver class.
       If the class or member cannot be located, return STOP to prevent global fallback.
     """
-    if ctx.main_symbol not in ctx.local_bindings:
+    receiver_type = _lookup_lexical_binding(ctx)
+    if receiver_type is None:
         return None
 
     if len(ctx.parts) <= 1:
         # Direct call to a local variable or parameter shadows outer scope
         return STOP
 
-    result = _resolve_local_binding_impl(ctx)
+    result = _resolve_local_binding_impl(ctx, receiver_type=receiver_type)
     # Explicit short-circuit: typed var was found but class is unresolvable
     return result if result else STOP
 
@@ -158,19 +229,25 @@ def _find_method_on_class(
     receiver_type: str,
     global_symbol_map=None,
     methods_by_class=None,
+    class_ancestors=None,
 ) -> str | None:
-    """Locate a method/function node belonging to *resolved_class_id*."""
-    for candidate in (
-        f"{resolved_class_id}.{rest_of_callee}",
-        f"{resolved_class_id}.{method_name}",
-    ):
-        if candidate in node_ids:
-            return candidate
+    """Locate a method/function node belonging to *resolved_class_id* or its MRO ancestors."""
+    ancestors = class_ancestors.get(resolved_class_id, ()) if class_ancestors else ()
+    for cid in (resolved_class_id, *ancestors):
+        for candidate in (
+            f"{cid}.{rest_of_callee}",
+            f"{cid}.{method_name}",
+        ):
+            if candidate in node_ids:
+                return candidate
 
-    if methods_by_class and resolved_class_id in methods_by_class:
-        method_id = methods_by_class[resolved_class_id].get(method_name)
-        if method_id:
-            return method_id
+        if methods_by_class and cid in methods_by_class:
+            method_id = methods_by_class[cid].get(method_name)
+            if method_id:
+                return method_id
+
+    if resolved_class_id not in graph_nodes:
+        return None
 
     class_label = graph_nodes[resolved_class_id].get("label", "")
     type_norm = _normalize_type_name(receiver_type)
@@ -185,6 +262,8 @@ def _find_method_on_class(
     )
 
     for nid in candidate_nids:
+        if nid not in graph_nodes:
+            continue
         ndata = graph_nodes[nid]
         if ndata.get("type") not in ("method", "function"):
             continue
@@ -246,30 +325,20 @@ def _transfer_return_type(
     )
 
 
-def _resolve_local_binding_impl(ctx: ResolutionContext) -> str | None:
-    """Resolve ``foo.bar`` / ``foo.bar().baz()`` chains via typed locals + return types."""
-    receiver_type = ctx.local_bindings[ctx.main_symbol]
-    parts = ctx.parts
-
-    resolved_class_id = _lookup_class_id(
-        receiver_type,
-        source_file=ctx.source_file,
-        scope=ctx.scope,
-        node_ids=ctx.node_ids,
-        graph_nodes=ctx.graph_nodes,
-        strategy=ctx.strategy,
-        class_like_symbols=getattr(ctx, "class_like_symbols", None),
-    )
-    if not resolved_class_id:
-        return None
-
-    segments = list(parts[1:])
+def _resolve_member_chain(
+    start_class_id: str,
+    receiver_type: str,
+    segments: list[str],
+    ctx: ResolutionContext,
+) -> str | None:
+    """Resolve a dotted member/method chain starting from *start_class_id*."""
     if not segments:
-        return resolved_class_id
+        return start_class_id
 
-    current_class_id = resolved_class_id
+    current_class_id = start_class_id
     current_receiver_type = receiver_type
     last_method_id: str | None = None
+    class_ancestors = getattr(ctx, "class_ancestors", None)
 
     for index, segment in enumerate(segments):
         method_name = _strip_call_segment(segment)
@@ -284,29 +353,42 @@ def _resolve_local_binding_impl(ctx: ResolutionContext) -> str | None:
             receiver_type=current_receiver_type,
             global_symbol_map=getattr(ctx, "global_symbol_map", None),
             methods_by_class=getattr(ctx, "methods_by_class", None),
+            class_ancestors=class_ancestors,
         )
         if not method_id:
-            # 1-hop field / attribute projection on class (e.g. ctx.analysis.model_dump)
-            class_fields = ctx.graph_nodes[current_class_id].get("local_bindings", {})
-            if method_name in class_fields:
-                field_type = class_fields[method_name]
-                next_class = _lookup_class_id(
-                    field_type,
-                    source_file=ctx.graph_nodes[current_class_id].get(
-                        "source_file", ctx.source_file
-                    ),
-                    scope=ctx.scope,
-                    node_ids=ctx.node_ids,
-                    graph_nodes=ctx.graph_nodes,
-                    strategy=ctx.strategy,
-                    class_like_symbols=getattr(ctx, "class_like_symbols", None),
-                )
-                if next_class:
-                    current_class_id = next_class
-                    current_receiver_type = ctx.graph_nodes[next_class].get(
-                        "label", next_class
-                    )
+            # 1-hop field / attribute projection across current class & MRO ancestors
+            ancestors = (
+                class_ancestors.get(current_class_id, ()) if class_ancestors else ()
+            )
+            projected = False
+            for cid in (current_class_id, *ancestors):
+                if cid not in ctx.graph_nodes:
                     continue
+                class_fields = ctx.graph_nodes[cid].get("local_bindings", {})
+                if method_name in class_fields:
+                    field_type = class_fields[method_name]
+                    next_class = _lookup_class_id(
+                        field_type,
+                        source_file=ctx.graph_nodes[cid].get(
+                            "source_file", ctx.source_file
+                        ),
+                        scope=ctx.scope,
+                        node_ids=ctx.node_ids,
+                        graph_nodes=ctx.graph_nodes,
+                        strategy=ctx.strategy,
+                        class_like_symbols=getattr(ctx, "class_like_symbols", None),
+                    )
+                    if next_class:
+                        current_class_id = next_class
+                        current_receiver_type = (
+                            ctx.graph_nodes[next_class].get("label", next_class)
+                            if next_class in ctx.graph_nodes
+                            else next_class
+                        )
+                        projected = True
+                        break
+            if projected:
+                continue
             return last_method_id if index == 0 else None
         last_method_id = method_id
         is_last = index == len(segments) - 1
@@ -317,9 +399,44 @@ def _resolve_local_binding_impl(ctx: ResolutionContext) -> str | None:
         if not next_class:
             return None
         current_class_id = next_class
-        current_receiver_type = ctx.graph_nodes[next_class].get("label", next_class)
+        current_receiver_type = (
+            ctx.graph_nodes[next_class].get("label", next_class)
+            if next_class in ctx.graph_nodes
+            else next_class
+        )
 
     return last_method_id
+
+
+def _resolve_local_binding_impl(
+    ctx: ResolutionContext,
+    *,
+    receiver_type: str | None = None,
+) -> str | None:
+    """Resolve ``foo.bar`` / ``foo.bar().baz()`` chains via typed locals + return types."""
+    bound_type = (
+        receiver_type
+        if receiver_type is not None
+        else ctx.local_bindings[ctx.main_symbol]
+    )
+    resolved_class_id = _lookup_class_id(
+        bound_type,
+        source_file=ctx.source_file,
+        scope=ctx.scope,
+        node_ids=ctx.node_ids,
+        graph_nodes=ctx.graph_nodes,
+        strategy=ctx.strategy,
+        class_like_symbols=getattr(ctx, "class_like_symbols", None),
+    )
+    if not resolved_class_id:
+        return None
+
+    return _resolve_member_chain(
+        resolved_class_id,
+        bound_type,
+        list(ctx.parts[1:]),
+        ctx,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -329,56 +446,62 @@ def _resolve_local_binding_impl(ctx: ResolutionContext) -> str | None:
 
 def resolve_self_reference(ctx: ResolutionContext) -> str | _StopResolution | None:
     """
-    Resolve ``self.foo``, ``this.foo``, or ``cls.foo`` to a sibling member
-    of the enclosing class.
+    Resolve ``self.foo``, ``this.foo``, or ``cls.foo`` to a member on the
+    enclosing class, its MRO ancestors, or a 1-hop typed instance field.
 
     Returns ``None`` (not ``STOP``) on failure so that later steps can still
     attempt resolution via class context or file scope.
     """
-    if ctx.main_symbol not in ("self", "this", "cls"):
+    if ctx.main_symbol not in ("self", "this", "cls") or len(ctx.parts) <= 1:
         return None
 
-    caller_id = ctx.caller_id
-    parts = ctx.parts
-    rest_of_callee = ctx.rest_of_callee
-    node_ids = ctx.node_ids
+    enclosing_class_id = _find_enclosing_class_id(
+        ctx.caller_id, ctx.parent_of, ctx.graph_nodes
+    )
+    if not enclosing_class_id:
+        return None
 
-    if "." in caller_id:
-        parent_class_id = caller_id.rsplit(".", 1)[0]
-        if rest_of_callee:
-            target_candidate = f"{parent_class_id}.{rest_of_callee}"
-            if target_candidate in node_ids:
-                return target_candidate
-            target_candidate = f"{parent_class_id}.{parts[-1]}"
-            if target_candidate in node_ids:
-                return target_candidate
-    return None
+    receiver_type = (
+        ctx.graph_nodes[enclosing_class_id].get("label", enclosing_class_id)
+        if enclosing_class_id in ctx.graph_nodes
+        else enclosing_class_id
+    )
+    return _resolve_member_chain(
+        enclosing_class_id,
+        receiver_type,
+        list(ctx.parts[1:]),
+        ctx,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Step 4 — Current class context
+# Step 4 — Current lexical / class context
 # ---------------------------------------------------------------------------
 
 
 def resolve_current_class(ctx: ResolutionContext) -> str | _StopResolution | None:
     """
-    Resolve sibling members called without an explicit receiver, from within
-    a method of the same class (e.g. calling ``helper()`` inside ``MyClass``).
+    Resolve bare references to nested helper functions or sibling/inherited
+    members in enclosing lexical scopes (e.g. ``helper()`` inside a method
+    or ``_worker()`` inside an enclosing function).
     """
-    caller_id = ctx.caller_id
     main_symbol = ctx.main_symbol
     rest_of_callee = ctx.rest_of_callee
     node_ids = ctx.node_ids
+    class_ancestors = getattr(ctx, "class_ancestors", None)
 
-    if "." in caller_id:
-        parent_class_id = caller_id.rsplit(".", 1)[0]
-        target_candidate = f"{parent_class_id}.{main_symbol}"
-        if target_candidate in node_ids:
-            if rest_of_callee:
-                sub_target = f"{target_candidate}.{rest_of_callee}"
-                if sub_target in node_ids:
-                    return sub_target
-            return target_candidate
+    for scope_id in _iter_enclosing_scopes(
+        ctx.caller_id, ctx.parent_of, ctx.graph_nodes
+    ):
+        ancestors = class_ancestors.get(scope_id, ()) if class_ancestors else ()
+        for candidate_scope in (scope_id, *ancestors):
+            target_candidate = f"{candidate_scope}.{main_symbol}"
+            if target_candidate in node_ids:
+                if rest_of_callee:
+                    sub_target = f"{target_candidate}.{rest_of_callee}"
+                    if sub_target in node_ids:
+                        return sub_target
+                return target_candidate
     return None
 
 

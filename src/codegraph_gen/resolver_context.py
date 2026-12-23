@@ -134,3 +134,9 @@ class ResolutionContext:
 
     file_to_nodes: MappingProxyType = MappingProxyType({})
     """Read-only map of source_file path string → tuple of contained node IDs."""
+
+    class_ancestors: MappingProxyType = MappingProxyType({})
+    """Read-only map of class node ID → precomputed MRO ancestor node ID tuple (excluding self)."""
+
+    parent_of: MappingProxyType = MappingProxyType({})
+    """Read-only map of child node ID → containing parent node ID (from contains edges)."""

@@ -2,7 +2,11 @@ from typing import ClassVar
 
 import networkx as nx
 
-from codegraph_gen.resolver import TypeResolver, extract_return_type_from_signature
+from codegraph_gen.resolver import (
+    TypeResolver,
+    _compute_class_ancestors,
+    extract_return_type_from_signature,
+)
 from codegraph_gen.resolver_strategy import LanguageResolverStrategy, LanguageSpec
 from codegraph_gen.schema import EdgeSchema, ExtractionResult, NodeSchema
 
@@ -494,3 +498,142 @@ def test_custom_strategy_hooks(tmp_path):
     assert (
         G.nodes["test.dummy::client"]["local_bindings"]["v"] == "test.dummy::TargetNode"
     )
+
+
+def test_c3_mro_diamond_and_cycle_safety():
+    # Standard Python C3 diamond: D(X, Y), X(A), A(O), Y(B), B(O) -> X, A, Y, B, O
+    diamond = {
+        "O": (),
+        "A": ("O",),
+        "B": ("O",),
+        "X": ("A",),
+        "Y": ("B",),
+        "D": ("X", "Y"),
+    }
+    ancestors = _compute_class_ancestors(diamond)
+    assert ancestors["D"] == ("X", "A", "Y", "B", "O")
+
+    # Diamond where C3 keeps shared base after both subclasses: D(X, Y), X(B), Y(B) -> X, Y, B
+    classic_diamond = {"B": (), "X": ("B",), "Y": ("B",), "D": ("X", "Y")}
+    assert _compute_class_ancestors(classic_diamond)["D"] == ("X", "Y", "B")
+
+    # Cyclic inheritance must terminate cleanly via DFS fallback
+    cyclic = {"A": ("B",), "B": ("A",)}
+    cyclic_ancestors = _compute_class_ancestors(cyclic)
+    assert cyclic_ancestors["A"] == ("B",)
+    assert cyclic_ancestors["B"] == ("A",)
+
+
+def test_python_self_inherited_init_fields_and_nested_closures(tmp_path):
+    from codegraph_gen.builder import build_graph
+    from codegraph_gen.parser.python import PythonParser
+
+    (tmp_path / "base.py").write_text(
+        """
+class Root:
+    def render(self):
+        return 1
+
+class Left(Root):
+    def render(self):
+        return 2
+
+class Right(Root):
+    def render(self):
+        return 3
+    def helper(self):
+        return 4
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "deps.py").write_text(
+        """
+class Client:
+    def send(self):
+        pass
+
+class Service:
+    def execute(self):
+        pass
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "app.py").write_text(
+        """
+from base import Left, Right
+from deps import Client, Service
+
+class App(Left, Right):
+    declared_svc: Service
+
+    def __init__(self, svc: Service):
+        self.client = Client()
+        self.svc = svc
+        self.declared_svc = None
+
+    def write_file(self):
+        pass
+
+    def run(self):
+        outer_client = Client()
+
+        def walk():
+            self.write_file()
+            self.render()
+            self.helper()
+            self.client.send()
+            self.svc.execute()
+            self.declared_svc.execute()
+            outer_client.send()
+            return next(iter([float(1)]))
+
+        return walk()
+
+    def other(self):
+        def walk():
+            self.write_file()
+        walk()
+""",
+        encoding="utf-8",
+    )
+
+    parser = PythonParser()
+    extractions = [
+        parser.parse_file(tmp_path / name, tmp_path)
+        for name in ("base.py", "deps.py", "app.py")
+    ]
+    G = build_graph(extractions, tmp_path)
+
+    # Distinct nested function node IDs without collision
+    assert "app.py::App.run.walk" in G.nodes
+    assert "app.py::App.other.walk" in G.nodes
+
+    # Outer methods resolve their own nested walk()
+    assert G.has_edge("app.py::App.run", "app.py::App.run.walk")
+    assert G.has_edge("app.py::App.other", "app.py::App.other.walk")
+
+    # Nested closures resolve same-class self, C3 MRO ancestors (Left before Right),
+    # __init__ inferred instance fields, class-body fields (not overwritten by None),
+    # and outer closure local bindings without copying local_bindings.
+    assert G.has_edge("app.py::App.run.walk", "app.py::App.write_file")
+    assert G.has_edge("app.py::App.other.walk", "app.py::App.write_file")
+    assert G.has_edge("app.py::App.run.walk", "base.py::Left.render")
+    assert not G.has_edge("app.py::App.run.walk", "base.py::Right.render")
+    assert G.has_edge("app.py::App.run.walk", "base.py::Right.helper")
+    assert G.has_edge("app.py::App.run.walk", "deps.py::Client.send")
+    assert G.has_edge("app.py::App.run.walk", "deps.py::Service.execute")
+
+    # Class-body annotation preserved over __init__ assignment to None
+    assert (
+        G.nodes["app.py::App"]["local_bindings"]["declared_svc"] == "deps.py::Service"
+    )
+    assert G.nodes["app.py::App"]["local_bindings"]["client"] == "deps.py::Client"
+    assert G.nodes["app.py::App"]["local_bindings"]["svc"] == "deps.py::Service"
+
+    # Zero internal unresolved edges and builtins (next, iter, float) not misclassified as external
+    stats = G.graph["resolution_stats"]
+    assert stats.internal_unresolved == 0
+    assert stats.by_category["external"]["unresolved"] == 0
+    assert stats.by_category["builtin"]["unresolved"] >= 3

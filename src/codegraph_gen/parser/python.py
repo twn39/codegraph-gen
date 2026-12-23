@@ -65,6 +65,7 @@ class PythonVisitor(VisitorMixin):
         body = node.child_by_field_name("body")
         if not body:
             return fields
+        init_node: tree_sitter.Node | None = None
         for stmt in body.children:
             assign = None
             if stmt.type == "expression_statement":
@@ -74,6 +75,16 @@ class PythonVisitor(VisitorMixin):
                         break
             elif stmt.type == "assignment":
                 assign = stmt
+            elif stmt.type == "function_definition":
+                fn_name = stmt.child_by_field_name("name")
+                if fn_name and self.get_text(fn_name) == "__init__":
+                    init_node = stmt
+            elif stmt.type == "decorated_definition":
+                for child in stmt.children:
+                    if child.type == "function_definition":
+                        fn_name = child.child_by_field_name("name")
+                        if fn_name and self.get_text(fn_name) == "__init__":
+                            init_node = child
             if assign:
                 left = assign.child_by_field_name("left") or (
                     assign.children[0] if assign.children else None
@@ -81,9 +92,88 @@ class PythonVisitor(VisitorMixin):
                 type_ann = assign.child_by_field_name("type")
                 if left and left.type == "identifier" and type_ann:
                     t_name = extract_type_name(type_ann, self.get_text)
-                    if t_name:
+                    if t_name and t_name not in ("Any", "None"):
                         fields[self.get_text(left)] = t_name
+
+        if init_node is not None:
+            self._collect_init_instance_fields(init_node, fields)
         return fields
+
+    def _collect_init_instance_fields(
+        self, init_node: tree_sitter.Node, fields: dict[str, str]
+    ) -> None:
+        _ignored_types = {
+            "Any",
+            "None",
+            "int",
+            "str",
+            "float",
+            "bool",
+            "bytes",
+            "list",
+            "dict",
+            "set",
+            "tuple",
+            "frozenset",
+            "object",
+        }
+        param_types: dict[str, str] = {}
+        params = init_node.child_by_field_name("parameters")
+        if params is not None:
+            for child in params.children:
+                if child.type in ("typed_parameter", "typed_default_parameter"):
+                    var_name = None
+                    for sub in child.children:
+                        if sub.type == "identifier":
+                            var_name = self.get_text(sub)
+                            break
+                    type_node = child.child_by_field_name("type")
+                    if var_name and var_name not in ("self", "cls") and type_node:
+                        t_name = extract_type_name(type_node, self.get_text)
+                        if t_name and t_name not in _ignored_types:
+                            param_types[var_name] = t_name
+
+        init_body = init_node.child_by_field_name("body")
+        if init_body is None:
+            return
+
+        def walk_init(n: tree_sitter.Node) -> None:
+            if n.type == "assignment":
+                left = n.child_by_field_name("left") or (
+                    n.children[0] if n.children else None
+                )
+                if left is not None and left.type == "attribute":
+                    obj = left.child_by_field_name("object")
+                    attr = left.child_by_field_name("attribute")
+                    if (
+                        obj is not None
+                        and attr is not None
+                        and self.get_text(obj) == "self"
+                    ):
+                        attr_name = self.get_text(attr)
+                        if attr_name and attr_name not in fields:
+                            type_ann = n.child_by_field_name("type")
+                            right = n.child_by_field_name("right") or (
+                                n.children[-1] if len(n.children) > 1 else None
+                            )
+                            inferred = ""
+                            if type_ann is not None:
+                                inferred = extract_type_name(type_ann, self.get_text)
+                            elif right is not None and right.type == "call":
+                                inferred = extract_type_name(right, self.get_text)
+                            elif right is not None and right.type == "identifier":
+                                inferred = param_types.get(self.get_text(right), "")
+                            if inferred and inferred not in _ignored_types:
+                                fields[attr_name] = inferred
+            for child in n.children:
+                if child.type not in (
+                    "function_definition",
+                    "class_definition",
+                    "decorated_definition",
+                ):
+                    walk_init(child)
+
+        walk_init(init_body)
 
     def visit_function_definition(self, node: tree_sitter.Node) -> None:
         name_node = node.child_by_field_name("name")
@@ -98,11 +188,16 @@ class PythonVisitor(VisitorMixin):
         if parent_type == "class":
             func_id = f"{parent_id}.{func_name}"
             sym_type = "method"
+        elif parent_type in ("function", "method"):
+            func_id = f"{parent_id}.{func_name}"
+            sym_type = "function"
         else:
             func_id = f"{self.rel_path}::{func_name}"
             sym_type = "function"
 
-        local_bindings = self._collect_local_bindings(node)
+        local_bindings = self._collect_local_bindings(
+            node, is_method=(parent_type == "class")
+        )
 
         self.emit_symbol(
             node=node,
@@ -118,7 +213,9 @@ class PythonVisitor(VisitorMixin):
         with self.scope.push(func_id, sym_type):
             self.generic_visit(node)
 
-    def _collect_local_bindings(self, node: tree_sitter.Node) -> dict[str, str]:
+    def _collect_local_bindings(
+        self, node: tree_sitter.Node, *, is_method: bool = False
+    ) -> dict[str, str]:
         local_bindings: dict[str, str] = {}
 
         def bind(var_name: str | None, type_node) -> None:
@@ -139,13 +236,17 @@ class PythonVisitor(VisitorMixin):
                 bind(var_name, type_node)
             elif n.type == "identifier" and n.parent and n.parent.type == "parameters":
                 var_name = self.get_text(n)
-                if var_name and var_name not in local_bindings:
+                if is_method and var_name in ("self", "cls"):
+                    pass
+                elif var_name and var_name not in local_bindings:
                     local_bindings[var_name] = "Any"
             elif n.type == "default_parameter":
                 name_node = n.child_by_field_name("name")
                 if name_node and name_node.type == "identifier":
                     var_name = self.get_text(name_node)
-                    if var_name and var_name not in local_bindings:
+                    if is_method and var_name in ("self", "cls"):
+                        pass
+                    elif var_name and var_name not in local_bindings:
                         local_bindings[var_name] = "Any"
             elif n.type == "assignment":
                 left = n.child_by_field_name("left") or (
