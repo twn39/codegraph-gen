@@ -2,6 +2,7 @@ from pathlib import Path
 
 import click
 
+from codegraph_gen import __version__
 from codegraph_gen.cli_ui import (
     console,
     pipeline_progress_context,
@@ -19,14 +20,6 @@ from codegraph_gen.config import (
     CodegraphConfig,
     load_project_config,
 )
-
-try:
-    from importlib.metadata import PackageNotFoundError, version
-
-    __version__ = version("codegraph-gen")
-except PackageNotFoundError:
-    __version__ = "1.8.0"
-
 
 COMMAND_ALIASES: dict[str, str] = {
     "vis": "visualize",
@@ -417,7 +410,7 @@ def install(platform: str):
     help="Automatically open the interactive HTML page in the browser.",
 )
 def visualize(src_dir: Path, output: Path, open_browser: bool):
-    """Generates an interactive Plotly-based HTML visualization of the graph."""
+    """Generates an offline interactive HTML5 Canvas visualization of the graph."""
     import sys
 
     console.print(

@@ -573,13 +573,15 @@ def test_incremental_caching_and_parallel_pipeline():
         res1 = engine.run_pipeline(config)
         cache_file = config.absolute_output_dir / "cache.json"
 
-        # Assert cache was written and has 2 entries
+        # Assert cache was written in versioned envelope and has 2 entries
         assert cache_file.exists()
         with open(cache_file, "r", encoding="utf-8") as f:
             cache_data = json.load(f)
-        assert len(cache_data) == 2
-        assert "file_a.py" in cache_data
-        assert "file_b.py" in cache_data
+        assert "cache_version" in cache_data
+        assert "tool_version" in cache_data
+        assert len(cache_data["entries"]) == 2
+        assert "file_a.py" in cache_data["entries"]
+        assert "file_b.py" in cache_data["entries"]
 
         # Check extraction results
         assert len(res1.files) == 2
@@ -641,8 +643,8 @@ def test_incremental_caching_and_parallel_pipeline():
         # Verify updated cache file
         with open(cache_file, "r", encoding="utf-8") as f:
             updated_cache = json.load(f)
-        assert len(updated_cache) == 2
-        assert "func_a_modified" in str(updated_cache["file_a.py"])
+        assert len(updated_cache["entries"]) == 2
+        assert "func_a_modified" in str(updated_cache["entries"]["file_a.py"])
 
 
 def test_ast_visitor_caching_and_pruning():

@@ -20,8 +20,9 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
+from codegraph_gen import __version__
 from codegraph_gen.analyzer import AnalysisResult, ResolutionStats
 from codegraph_gen.config import CacheEntry
 
@@ -29,9 +30,19 @@ logger = logging.getLogger(__name__)
 
 SIGNATURE_STORE_NAME = "node_signatures.json"
 PIPELINE_SNAPSHOT_NAME = "pipeline_snapshot.json"
+CACHE_VERSION = 2
 SNAPSHOT_VERSION = 1
 
-_CACHE_ADAPTER: TypeAdapter[dict[str, CacheEntry]] = TypeAdapter(dict[str, CacheEntry])
+
+class CacheFile(BaseModel):
+    """Versioned envelope for parse cache persistence (cache.json)."""
+
+    cache_version: int
+    tool_version: str
+    entries: dict[str, CacheEntry]
+
+
+_CACHE_FILE_ADAPTER: TypeAdapter[CacheFile] = TypeAdapter(CacheFile)
 
 
 def get_file_hash(path: Path) -> str:
@@ -47,34 +58,61 @@ def get_file_hash(path: Path) -> str:
         return ""
 
 
-def load_cache_entries(cache_path: Path) -> dict[str, CacheEntry]:
-    """Loads parse cache entries using fast TypeAdapter with JSON fallback."""
-    cache_entries: dict[str, CacheEntry] = {}
+def load_cache_entries(
+    cache_path: Path,
+    *,
+    tool_version: str | None = None,
+) -> dict[str, CacheEntry]:
+    """Loads parse cache entries, invalidating stale or legacy cache versions."""
     if not cache_path.exists():
-        return cache_entries
+        return {}
+    expected_tool_version = tool_version if tool_version is not None else __version__
     try:
         raw_bytes = cache_path.read_bytes()
-        if raw_bytes:
-            cache_entries = _CACHE_ADAPTER.validate_json(raw_bytes)
-            logger.info(f"Loaded {len(cache_entries)} cache entries.")
+        if not raw_bytes:
+            return {}
+        cache_file = _CACHE_FILE_ADAPTER.validate_json(raw_bytes)
     except (OSError, ValueError) as e:
-        logger.warning(f"Could not load cache with fast adapter, trying fallback: {e}")
-        try:
-            with open(cache_path, "r", encoding="utf-8") as f:
-                cache_data = json.load(f)
-                for k, v in cache_data.items():
-                    cache_entries[k] = CacheEntry(**v)
-            logger.info(f"Loaded {len(cache_entries)} cache entries via fallback.")
-        except (OSError, ValueError, TypeError, AttributeError) as e2:
-            logger.warning(f"Could not load cache: {e2}")
-    return cache_entries
+        logger.info(
+            "Parse cache format outdated or unreadable (%s); invalidating cache.",
+            e,
+        )
+        return {}
+
+    if (
+        cache_file.cache_version != CACHE_VERSION
+        or cache_file.tool_version != expected_tool_version
+    ):
+        logger.info(
+            "Parse cache version mismatch (found v%s/%s, expected v%s/%s); "
+            "invalidating cache.",
+            cache_file.cache_version,
+            cache_file.tool_version,
+            CACHE_VERSION,
+            expected_tool_version,
+        )
+        return {}
+
+    logger.info("Loaded %s cache entries.", len(cache_file.entries))
+    return cache_file.entries
 
 
-def save_cache_entries(cache_path: Path, entries: dict[str, CacheEntry]) -> None:
-    """Persist parse cache entries to disk."""
+def save_cache_entries(
+    cache_path: Path,
+    entries: dict[str, CacheEntry],
+    *,
+    tool_version: str | None = None,
+) -> None:
+    """Persist versioned parse cache entries to disk."""
+    effective_tool_version = tool_version if tool_version is not None else __version__
+    cache_file = CacheFile(
+        cache_version=CACHE_VERSION,
+        tool_version=effective_tool_version,
+        entries=entries,
+    )
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_bytes(_CACHE_ADAPTER.dump_json(entries))
-    logger.info(f"Saved {len(entries)} cache entries.")
+    cache_path.write_bytes(_CACHE_FILE_ADAPTER.dump_json(cache_file))
+    logger.info("Saved %s cache entries.", len(entries))
 
 
 def _stable_hash(payload: Any) -> str:
@@ -223,6 +261,7 @@ def save_pipeline_snapshot(
     cohesion_scores: dict[int, float],
     component_names: dict[int, str],
     analysis: AnalysisResult,
+    tool_version: str | None = None,
 ) -> None:
     """Persist graph + analysis so a no-dirty rebuild can skip resolve/cluster."""
     # Drop non-serializable / ephemeral graph attrs before dump
@@ -247,6 +286,7 @@ def save_pipeline_snapshot(
 
     payload = {
         "version": SNAPSHOT_VERSION,
+        "tool_version": tool_version if tool_version is not None else __version__,
         "fingerprint": fingerprint,
         "graph": link,
         "components": {str(k): v for k, v in components.items()},
@@ -263,9 +303,12 @@ def save_pipeline_snapshot(
 
 
 def load_pipeline_snapshot(
-    path: Path, expected_fingerprint: str
+    path: Path,
+    expected_fingerprint: str,
+    *,
+    tool_version: str | None = None,
 ) -> PipelineSnapshot | None:
-    """Load snapshot when fingerprint matches; otherwise return None."""
+    """Load snapshot when version and fingerprint match; otherwise return None."""
     if not path.is_file():
         return None
     try:
@@ -274,8 +317,17 @@ def load_pipeline_snapshot(
         logger.warning("Could not read pipeline snapshot %s: %s", path, e)
         return None
 
+    expected_tool_version = tool_version if tool_version is not None else __version__
     if payload.get("version") != SNAPSHOT_VERSION:
         logger.info("Pipeline snapshot version mismatch; rebuilding.")
+        return None
+    if payload.get("tool_version") != expected_tool_version:
+        logger.info(
+            "Pipeline snapshot tool version mismatch (found %s, expected %s); "
+            "rebuilding.",
+            payload.get("tool_version"),
+            expected_tool_version,
+        )
         return None
     if payload.get("fingerprint") != expected_fingerprint:
         logger.info("Pipeline snapshot fingerprint mismatch; rebuilding.")
