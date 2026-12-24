@@ -1,6 +1,6 @@
 [project]
 name = "codegraph-gen"
-version = "1.8.0"
+version = "1.8.1"
 description = "Static AST-based codebase knowledge graph generator (Markdown vault, graph.json, and offline topology explorer) for AI agents"
 readme = "README.md"
 authors = [
