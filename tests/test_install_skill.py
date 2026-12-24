@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from codegraph_gen.config import ProjectConfig
 from codegraph_gen.install_skill import (
     SKILL_MARKDOWN,
     SUPPORTED_PLATFORMS,
@@ -26,3 +27,12 @@ def test_write_skill(tmp_path: Path):
     assert "name: codegraph" in text
     assert "/codegraph" in text
     assert text == SKILL_MARKDOWN
+
+
+def test_skill_documents_all_project_config_fields_and_paths():
+    for field_name in ProjectConfig.model_fields:
+        assert f"`{field_name}`" in SKILL_MARKDOWN
+    assert "<absolute_path_to_workspace>/AGENTS.md" in SKILL_MARKDOWN
+    assert "<absolute_path_to_vault>/AGENTS.md" not in SKILL_MARKDOWN
+    assert "graph.json" in SKILL_MARKDOWN
+    assert "codegraph vis" in SKILL_MARKDOWN

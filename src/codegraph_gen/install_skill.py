@@ -16,13 +16,13 @@ SUPPORTED_PLATFORMS = (
 
 SKILL_MARKDOWN = """---
 name: codegraph
-description: "Build a Markdown codebase knowledge graph using codegraph, perform logical component clustering, analyze god nodes/circular dependencies, and write deep architectural insights to .codegraph/README.md."
+description: "Build a Markdown codebase knowledge graph (plus graph.json and offline interactive topology) using codegraph, perform logical component clustering, analyze god nodes/circular dependencies, and write deep architectural insights to the vault README.md."
 trigger: /codegraph
 ---
 
 # /codegraph
 
-Build a codebase knowledge graph using `codegraph` for any folder, cluster symbols into logical components, detect god nodes and cycles, and perform a deep architectural analysis to write insights directly to the `.codegraph/README.md` vault.
+Build a codebase knowledge graph using `codegraph` for any folder, cluster symbols into logical components, detect god nodes and cycles, export machine-readable `graph.json`, and perform a deep architectural analysis to write insights directly to the vault `README.md` (default `.codegraph/README.md`).
 
 ## Usage
 
@@ -44,6 +44,8 @@ Projects can place a `.codegraphrc` JSON file in their root directory to persist
   "languages": ["python"],
   "workers": 4,
   "cache": true,
+  "exclude_tests_from_clustering": true,
+  "component_naming": "hybrid",
   "min_internal_resolve_rate": 0.95,
   "strict": false,
   "report_language": "en"
@@ -58,9 +60,14 @@ Projects can place a `.codegraphrc` JSON file in their root directory to persist
 | `languages` | `string[]` | Language whitelist. Omit to include all supported languages. |
 | `workers` | `int` | Number of parallel worker processes. |
 | `cache` | `bool` | Enable incremental parse cache. Default: `true` |
-| `min_internal_resolve_rate` | `float` | CI gate for internal edge resolve rate (0.0–1.0). |
-| `strict` | `bool` | Fail build when any file fails to parse. |
-| `report_language` | `string` | Agent prompt language: `en` or `zh`. |
+| `exclude_tests_from_clustering` | `bool` | Exclude test-path nodes from Louvain clustering (reattached after). Default: `true` |
+| `component_naming` | `string` | Component naming strategy: `hybrid` (default), `package`, or `symbol`. |
+| `min_resolve_rate` | `float` | CI gate: fail if overall edge resolve rate is below this (0.0–1.0). |
+| `max_unresolved_edges` | `int` | CI gate: fail if overall unresolved edge count exceeds this. |
+| `min_internal_resolve_rate` | `float` | CI gate: fail if internal edge resolve rate is below this (0.0–1.0). |
+| `max_internal_unresolved_edges` | `int` | CI gate: fail if unresolved internal edge count exceeds this. |
+| `strict` | `bool` | Fail build when any file fails to parse. Default: `false` |
+| `report_language` | `string` | Agent prompt language: `en` (default) or `zh`. |
 
 CLI flags always take priority over `.codegraphrc` values. `--exclude` is cumulative (appends to the config file list).
 
@@ -69,7 +76,7 @@ CLI flags always take priority over `.codegraphrc` values. `--exclude` is cumula
 ### Check for a project config file first
 
 Before deciding which directory or flags to use, check if a `.codegraphrc` file exists in the project root:
-- If it exists, read it to understand which directories the project wants scanned (`include`) and excluded (`exclude`). Honor those settings — do NOT override them with your own guesses.
+- If it exists, read it to understand which directories the project wants scanned (`include`), excluded (`exclude`), and where the vault is written (`output`, default `.codegraph`). Honor those settings — do NOT override them with your own guesses.
 - If it does NOT exist, follow the fallback rules below.
 
 If the user invoked `/codegraph` with no path and there is NO `.codegraphrc`, do not ask the user for a path. Instead, prioritize targeting the primary source directory (e.g. `src/`, `lib/`, `app/`) and test directory (e.g. `tests/`, `test/`).
@@ -112,27 +119,29 @@ If the command fails or errors out, capture the terminal stderr/logs, display th
 
 ### Step 3 - Perform Deep Architectural Analysis
 
-Once the graph is built successfully:
-1. Read the newly generated `<path>/.codegraph/AGENT_PROMPT.md` file using your file reading tools.
+Once the graph is built successfully (let `<vault_dir>` be the resolved output directory, `.codegraph` by default or `output` from `.codegraphrc` / `--output`):
+1. Read the newly generated `<vault_dir>/AGENT_PROMPT.md` file using your file reading tools.
 2. Read the project statistics, communities, god nodes, and cycle warnings from it.
 3. Perform a deep, professional architectural review of the codebase. Use English unless `.codegraphrc` / the user requests Chinese (`report_language: zh`).
 4. Focus your review on:
    - **System Architecture Evaluation**: Explain the design patterns, modularity level, and alignment between physical directories and logical components in the codebase.
    - **Core Abstractions & Boundary Evaluation**: Deeply analyze God Nodes to determine which ones are core support and which ones have excessive responsibilities (God Object / Fat Class) that may lead to high risk.
    - **Potential Bottlenecks & Architectural Refactoring Recommendations**: Point out high-coupling risk points and negative impacts of circular dependencies, and provide specific, actionable refactoring optimization plans (e.g., decoupling, extracting interfaces, dependency inversion).
-5. Read the existing `<path>/.codegraph/README.md` first. If there's an existing `## AI Architectural Insights` section, merge your new findings with it rather than silently overwriting and discarding previous edits.
-6. Write the completed report into `<path>/.codegraph/README.md` under the `## AI Architectural Insights` section (keep this English heading), replacing any placeholder instructions.
+5. Read the existing `<vault_dir>/README.md` first. If there's an existing `## AI Architectural Insights` section, merge your new findings with it rather than silently overwriting and discarding previous edits.
+6. Write the completed report into `<vault_dir>/README.md` under the `## AI Architectural Insights` section (keep this English heading), replacing any placeholder instructions. Include the current baseline line (e.g., `<N> files · <M> symbols`) so future rebuilds can automatically detect baseline drift.
 
 ### Step 4 - Present Summary to the User
 
 Finally, reply to the user summarizing:
-- The graph statistics (number of files, symbols, edges).
+- The graph statistics (number of files, symbols, edges, and resolution rates).
 - The logical component summary (with sizes and cohesion scores).
 - A brief bulleted summary of your key architectural findings and recommendations.
 - Clickable markdown links pointing to:
   - The main entrypoint: `[README.md](file:///<absolute_path_to_vault>/README.md)`
-  - The agent guidelines: `[AGENTS.md](file:///<absolute_path_to_vault>/AGENTS.md)`
+  - The machine-readable graph export: `[graph.json](file:///<absolute_path_to_vault>/graph.json)`
+  - The workspace agent guidelines: `[AGENTS.md](file:///<absolute_path_to_workspace>/AGENTS.md)`
   - The detailed components folder: `[components/](file:///<absolute_path_to_vault>/components/)`
+- A short tip that they can run `codegraph vis <path>` (alias for `codegraph visualize <path>`) to open the offline interactive HTML5 Canvas topology explorer in a browser.
 """
 
 
