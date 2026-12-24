@@ -28,7 +28,48 @@ except PackageNotFoundError:
     __version__ = "1.8.0"
 
 
-@click.group()
+COMMAND_ALIASES: dict[str, str] = {
+    "vis": "visualize",
+}
+
+
+class AliasedGroup(click.Group):
+    def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+        resolved = COMMAND_ALIASES.get(cmd_name, cmd_name)
+        return super().get_command(ctx, resolved)
+
+    def resolve_command(
+        self, ctx: click.Context, args: list[str]
+    ) -> tuple[str | None, click.Command | None, list[str]]:
+        cmd_name, cmd, remaining = super().resolve_command(ctx, args)
+        if cmd is not None and cmd.name is not None:
+            cmd_name = cmd.name
+        return cmd_name, cmd, remaining
+
+    def format_commands(
+        self, ctx: click.Context, formatter: click.HelpFormatter
+    ) -> None:
+        aliases_by_target: dict[str, list[str]] = {}
+        for alias, target in COMMAND_ALIASES.items():
+            aliases_by_target.setdefault(target, []).append(alias)
+
+        commands: list[tuple[str, click.Command]] = []
+        for subcommand in self.list_commands(ctx):
+            cmd = self.get_command(ctx, subcommand)
+            if cmd is None or cmd.hidden:
+                continue
+            aliases = aliases_by_target.get(subcommand)
+            label = f"{subcommand} ({', '.join(aliases)})" if aliases else subcommand
+            commands.append((label, cmd))
+
+        if commands:
+            limit = formatter.width - 6 - max(len(label) for label, _ in commands)
+            rows = [(label, cmd.get_short_help_str(limit)) for label, cmd in commands]
+            with formatter.section("Commands"):
+                formatter.write_dl(rows)
+
+
+@click.group(cls=AliasedGroup)
 @click.version_option(version=__version__, prog_name="codegraph")
 def cli():
     """codegraph - Build a Markdown knowledge graph of your codebase for AI analysis."""

@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 import networkx as nx
+from click.testing import CliRunner
 
+from codegraph_gen.__main__ import cli
 from codegraph_gen.visualizer import _compute_layout, generate_visualization
 
 
@@ -110,3 +112,30 @@ def test_generate_visualization_html_responsive(tmp_path: Path):
     assert 'id="btn-theme"' in html
     assert "escapeHtml" in html
     assert "cdn.plot.ly" not in html
+
+
+def test_cli_vis_alias(tmp_path: Path):
+    runner = CliRunner()
+
+    help_result = runner.invoke(cli, ["--help"])
+    assert help_result.exit_code == 0
+    assert "visualize (vis)" in help_result.output
+
+    vis_help = runner.invoke(cli, ["vis", "--help"])
+    assert vis_help.exit_code == 0
+    assert "Usage: cli visualize" in vis_help.output
+
+    out_dir = tmp_path / ".codegraph"
+    out_dir.mkdir()
+    payload = {
+        "nodes": [
+            {"id": "a.py", "label": "a.py", "type": "file", "source_file": "a.py"},
+        ],
+        "edges": [],
+        "components": [{"id": 0, "name": "core", "members": ["a.py"]}],
+    }
+    (out_dir / "graph.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    vis_result = runner.invoke(cli, ["vis", str(tmp_path), "--no-open"])
+    assert vis_result.exit_code == 0
+    assert (out_dir / "graph.html").exists()

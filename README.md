@@ -115,7 +115,7 @@ flowchart LR
 | `codegraph build . --no-cache` | 忽略本地缓存，强制执行完整全量构建 |
 | `codegraph build . -e third_party/ -e docs/` | 追加排除目录（与默认规则及 `.codegraphrc` 累加生效） |
 | `codegraph build . --strict --min-internal-resolve-rate 0.95` | 启用严格解析校验与 CI 内部符号解析率门禁 |
-| `codegraph visualize .` | 生成离线 HTML5 Canvas 架构拓扑并在浏览器打开 |
+| `codegraph visualize .` / `codegraph vis .` | 生成离线 HTML5 Canvas 架构拓扑并在浏览器打开 |
 | `codegraph install --platform <name>` | 为指定 AI Agent 注册 `/codegraph` 全局斜杠命令 |
 | `codegraph info` | 查看工具版本及已注册的语言解析器列表 |
 
