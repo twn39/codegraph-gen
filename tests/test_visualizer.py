@@ -139,3 +139,32 @@ def test_cli_vis_alias(tmp_path: Path):
     vis_result = runner.invoke(cli, ["vis", str(tmp_path), "--no-open"])
     assert vis_result.exit_code == 0
     assert (out_dir / "graph.html").exists()
+
+
+def test_files_view_disambiguates_duplicate_filenames():
+    from codegraph_gen.visualizer import _build_view_datasets
+
+    G = nx.DiGraph()
+    G.add_node(
+        "src/parser/base.py",
+        type="file",
+        label="base.py",
+        source_file="src/parser/base.py",
+    )
+    G.add_node(
+        "src/strategy/base.py",
+        type="file",
+        label="base.py",
+        source_file="src/strategy/base.py",
+    )
+    G.add_node(
+        "src/unique.py",
+        type="file",
+        label="unique.py",
+        source_file="src/unique.py",
+    )
+    datasets = _build_view_datasets(G, {})
+    labels = {n["id"]: n["label"] for n in datasets["views"]["files"]["nodes"]}
+    assert labels["src/parser/base.py"] == "parser/base.py"
+    assert labels["src/strategy/base.py"] == "strategy/base.py"
+    assert labels["src/unique.py"] == "unique.py"

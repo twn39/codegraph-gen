@@ -459,15 +459,29 @@ def _build_view_datasets(
         file_graph.add_edge(su, sv, weight=total_w, relation=dominant)
 
     file_pos = _compute_layout(file_graph, node_to_component=file_to_comp)
+    basename_counts: dict[str, int] = {}
+    for fid, data in file_graph.nodes(data=True):
+        base = str(data.get("label", Path(fid).name))
+        basename_counts[base] = basename_counts.get(base, 0) + 1
+
+    def _disambiguated_file_label(fid: str, raw_label: str) -> str:
+        if basename_counts.get(raw_label, 0) <= 1:
+            return raw_label
+        parts = Path(fid).parts
+        if len(parts) >= 2:
+            return f"{parts[-2]}/{parts[-1]}"
+        return raw_label
+
     file_nodes: list[dict[str, Any]] = []
     for fid, data in file_graph.nodes(data=True):
         x, y = file_pos.get(fid, (0.0, 0.0))
         comp = file_to_comp.get(fid, "Unassigned")
         sym_cnt = file_symbol_counts.get(fid, 0)
+        raw_label = str(data.get("label", Path(fid).name))
         file_nodes.append(
             {
                 "id": fid,
-                "label": str(data.get("label", Path(fid).name)),
+                "label": _disambiguated_file_label(fid, raw_label),
                 "type": "file",
                 "source_file": fid,
                 "lines": f"{sym_cnt} symbols · L1-L{data.get('line_end', '?')}",
@@ -676,7 +690,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             display: flex;
             align-items: center;
             gap: 6px;
-            flex-wrap: nowrap;
+            flex-wrap: wrap;
             pointer-events: none;
         }}
         .bar-pill {{
@@ -689,17 +703,45 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             -webkit-backdrop-filter: blur(16px);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 3px 5px;
+            padding: 3px 4px;
+            min-height: 36px;
             box-shadow: var(--shadow);
             flex-shrink: 0;
+        }}
+        #top-toolbar .bar-pill {{
+            height: 36px;
+        }}
+        .icon-pill {{
+            margin-left: auto;
+            width: 36px;
+            padding: 0;
+            justify-content: center;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }}
+        .icon-pill:hover {{
+            color: var(--text);
+            background: var(--bg-elevated-hover);
+            border-color: var(--border-strong);
+        }}
+        .icon-pill svg {{
+            width: 16px;
+            height: 16px;
+            display: block;
         }}
         .seg-btn {{
             background: transparent;
             border: none;
             color: var(--text-secondary);
-            font-size: 0.76rem;
+            font-size: 0.78rem;
             font-weight: 500;
-            padding: 5px 9px;
+            height: 28px;
+            padding: 0 10px;
+            line-height: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             border-radius: 7px;
             cursor: pointer;
             font-family: inherit;
@@ -715,16 +757,16 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
 
         .search-wrap {{
             position: relative;
-            padding: 3px 9px;
-            width: 185px;
+            padding: 0 10px;
+            gap: 7px;
+            width: 215px;
             flex-shrink: 1;
-            min-width: 140px;
+            min-width: 155px;
         }}
         .search-wrap svg {{
             width: 13px;
             height: 13px;
             stroke: var(--text-muted);
-            margin-right: 7px;
             flex-shrink: 0;
         }}
         #symbol-search {{
@@ -732,17 +774,27 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             border: none;
             outline: none;
             color: var(--text);
-            font-size: 0.8rem;
+            font-size: 0.78rem;
+            height: 100%;
+            line-height: 1;
             width: 100%;
+            min-width: 0;
+            flex: 1;
             font-family: inherit;
         }}
         #symbol-search::placeholder {{ color: var(--text-muted); }}
         .kbd {{
-            font-size: 0.66rem;
+            font-size: 0.68rem;
             color: var(--text-muted);
             border: 1px solid var(--border);
             border-radius: 4px;
-            padding: 1px 5px;
+            height: 20px;
+            min-width: 20px;
+            padding: 0 5px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         }}
         #search-results {{
@@ -776,35 +828,58 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             font-size: 0.68rem;
             color: var(--text-muted);
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            max-width: 135px;
+            max-width: 165px;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }}
 
+        .filter-wrap {{
+            padding: 0 8px;
+        }}
         #component-filter {{
             background: transparent;
             border: none;
             outline: none;
             color: var(--text);
-            font-size: 0.76rem;
+            font-size: 0.78rem;
+            height: 100%;
+            line-height: 1;
             font-family: inherit;
-            max-width: 152px;
-            padding: 4px 4px;
+            max-width: 165px;
+            padding: 0 2px;
             cursor: pointer;
         }}
         #component-filter option {{ background: #0f172a; color: #f1f5f9; }}
         :root[data-theme="light"] #component-filter option {{ background: #ffffff; color: #0f172a; }}
 
-        .kpi-pill {{
-            margin-left: auto;
-            gap: 10px;
-            padding: 6px 11px;
-            font-size: 0.73rem;
-            white-space: nowrap;
+        .sidebar-kpi-row {{
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            margin-bottom: 14px;
         }}
-        .kpi-pill b {{ color: var(--text); font-weight: 600; margin-right: 3px; }}
-        .kpi-pill span {{ color: var(--text-muted); }}
+        .sidebar-kpi {{
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 8px;
+            text-align: center;
+        }}
+        .sidebar-kpi b {{
+            display: block;
+            font-size: 0.88rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            color: var(--text);
+            line-height: 1.2;
+        }}
+        .sidebar-kpi span {{
+            font-size: 0.63rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+        }}
 
         /* Bottom floating controls & legend */
         #bottom-bar {{
@@ -816,13 +891,21 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             display: flex;
             align-items: center;
             justify-content: space-between;
+            gap: 8px;
             pointer-events: none;
         }}
+        #bottom-bar.hidden {{ display: none; }}
         .legend-pill {{
-            gap: 12px;
+            gap: 10px;
             padding: 6px 12px;
-            font-size: 0.74rem;
+            font-size: 0.73rem;
             color: var(--text-secondary);
+            flex-wrap: wrap;
+            max-width: calc(100% - 130px);
+        }}
+        .legend-sep {{
+            color: var(--border-strong);
+            user-select: none;
         }}
         .legend-item {{
             display: inline-flex;
@@ -907,7 +990,10 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
         #table-view {{
             display: none;
             position: absolute;
-            inset: 64px 16px 56px 16px;
+            top: 64px;
+            left: 16px;
+            right: 16px;
+            bottom: 16px;
             z-index: 25;
             background: var(--bg-panel);
             backdrop-filter: blur(18px);
@@ -919,23 +1005,37 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
         }}
         #table-view.open {{ display: flex; }}
         .table-scroll {{ overflow: auto; flex: 1; }}
-        table.symbol-table {{ width: 100%; border-collapse: collapse; font-size: 0.8rem; }}
+        table.symbol-table {{ width: 100%; border-collapse: collapse; font-size: 0.79rem; table-layout: fixed; }}
         table.symbol-table th {{
             position: sticky;
             top: 0;
             background: var(--bg-panel);
             text-align: left;
-            padding: 10px 14px;
-            font-size: 0.7rem;
+            padding: 10px 10px;
+            font-size: 0.69rem;
             text-transform: uppercase;
             letter-spacing: 0.06em;
             color: var(--text-muted);
             border-bottom: 1px solid var(--border);
         }}
         table.symbol-table td {{
-            padding: 8px 14px;
+            padding: 8px 10px;
             border-bottom: 1px solid var(--border);
             color: var(--text);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        .tbl-name-cell {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }}
+        .tbl-name-cell b {{
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }}
         table.symbol-table td.num {{
             font-variant-numeric: tabular-nums;
@@ -978,15 +1078,26 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
         #pin-chip {{
             display: none;
             align-items: center;
-            gap: 5px;
-            font-size: 0.72rem;
-            font-weight: 600;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
             color: var(--accent);
             background: rgba(91, 156, 246, 0.14);
             border: 1px solid rgba(91, 156, 246, 0.34);
-            border-radius: 999px;
-            padding: 3px 10px;
+            border-radius: 9px;
             cursor: pointer;
+            flex-shrink: 0;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }}
+        #pin-chip:hover {{
+            background: rgba(91, 156, 246, 0.24);
+            border-color: rgba(91, 156, 246, 0.55);
+        }}
+        #pin-chip svg {{
+            width: 15px;
+            height: 15px;
+            display: block;
         }}
         #panel-placeholder {{ display: flex; flex-direction: column; gap: 12px; }}
         .hint-card {{
@@ -1088,7 +1199,21 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             padding: 8px 10px;
             border-radius: 8px;
             border: 1px solid var(--border);
-            word-break: break-all;
+            color: var(--text-secondary);
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            gap: 4px 8px;
+            word-break: break-word;
+        }}
+        .file-lines {{
+            white-space: nowrap;
+            color: var(--text-muted);
+        }}
+        @media (max-width: 1180px) {{
+            #details-panel {{ width: 320px; padding: 16px 16px; }}
+            .search-wrap {{ width: 175px; min-width: 140px; }}
+            .seg-btn {{ padding: 0 8px; font-size: 0.74rem; }}
         }}
         pre {{
             background: var(--bg-code);
@@ -1152,12 +1277,12 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                         <circle cx="11" cy="11" r="8"></circle>
                         <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                     </svg>
-                    <input id="symbol-search" type="text" placeholder="Search symbols or files..." autocomplete="off" />
+                    <input id="symbol-search" type="text" placeholder="Search symbols..." autocomplete="off" />
                     <span class="kbd">/</span>
                     <div id="search-results"></div>
                 </div>
 
-                <div class="bar-pill">
+                <div class="bar-pill filter-wrap">
                     <select id="component-filter" aria-label="Filter by component">
                         <option value="">All Components ({summary["components"]})</option>
                     </select>
@@ -1167,15 +1292,14 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     <button id="btn-tests" class="seg-btn" type="button">Hide Tests</button>
                     <button id="btn-color" class="seg-btn" type="button">Color: Cluster</button>
                     <button id="btn-table" class="seg-btn" type="button">Table</button>
-                    <button id="btn-theme" class="seg-btn" type="button">Light</button>
                 </div>
 
-                <div class="bar-pill kpi-pill">
-                    <div><b>{summary["files"]}</b><span>Files</span></div>
-                    <div><b>{summary["symbols"]}</b><span>Symbols</span></div>
-                    <div><b>{summary["edges"]}</b><span>Edges</span></div>
-                    <div><b>{summary["components"]}</b><span>Modules</span></div>
-                </div>
+                <button id="btn-theme" class="bar-pill icon-pill" type="button" title="Switch to light theme" aria-label="Toggle color theme">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                    </svg>
+                </button>
             </div>
 
             <div id="drill-banner">
@@ -1200,13 +1324,13 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     <table class="symbol-table">
                         <thead>
                             <tr>
-                                <th>Name</th>
-                                <th>Type</th>
-                                <th>Component</th>
-                                <th>Location</th>
-                                <th style="text-align:right">In</th>
-                                <th style="text-align:right">Out</th>
-                                <th style="text-align:right">Degree</th>
+                                <th style="width:24%">Name</th>
+                                <th style="width:8%">Type</th>
+                                <th style="width:22%">Component</th>
+                                <th style="width:26%">Location</th>
+                                <th style="width:6%;text-align:right">In</th>
+                                <th style="width:6%;text-align:right">Out</th>
+                                <th style="width:8%;text-align:right">Deg</th>
                             </tr>
                         </thead>
                         <tbody id="symbol-table-body"></tbody>
@@ -1221,7 +1345,19 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     <h2>Codegraph Gen</h2>
                     <p class="subtitle">Architecture Explorer</p>
                 </div>
-                <button id="pin-chip" type="button" title="Click to unpin">Pinned ×</button>
+                <button id="pin-chip" type="button" title="Pinned — click to unpin" aria-label="Unpin selected node">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 17v5"></path>
+                        <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="sidebar-kpi-row">
+                <div class="sidebar-kpi"><b>{summary["files"]}</b><span>Files</span></div>
+                <div class="sidebar-kpi"><b>{summary["symbols"]}</b><span>Symbols</span></div>
+                <div class="sidebar-kpi"><b>{summary["edges"]}</b><span>Edges</span></div>
+                <div class="sidebar-kpi"><b>{summary["components"]}</b><span>Modules</span></div>
             </div>
 
             <div id="panel-placeholder">
@@ -1326,6 +1462,29 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;');
+        }}
+
+        function contrastText(hex) {{
+            const h = (hex || '#5b9cf6').replace('#', '');
+            if (h.length !== 6) return '#ffffff';
+            const r = parseInt(h.slice(0, 2), 16) / 255;
+            const g = parseInt(h.slice(2, 4), 16) / 255;
+            const b = parseInt(h.slice(4, 6), 16) / 255;
+            const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            return lum > 0.55 ? '#08111b' : '#ffffff';
+        }}
+
+        function compactPath(filePath) {{
+            const s = String(filePath || '');
+            const parts = s.split('/').filter(Boolean);
+            if (parts.length <= 2) return s;
+            const tail = parts.slice(-2).join('/');
+            return tail.length <= 24 ? '…/' + tail : '…/' + parts[parts.length - 1];
+        }}
+
+        function shortGroupName(prefix) {{
+            const parts = String(prefix || '').split('/').filter(Boolean);
+            return parts.length ? parts[parts.length - 1] : prefix;
         }}
 
         // Runtime state
@@ -1504,12 +1663,21 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     <span class="legend-item"><span class="swatch" style="background:${{pal.method}}"></span>Method</span>
                 `;
             }} else {{
+                const pal = isDark() ? CLUSTER_PALETTE_DARK : CLUSTER_PALETTE_LIGHT;
+                const groups = Array.from(prefixBucket.entries()).slice(0, 4);
+                const swatches = groups
+                    .map(([prefix, idx]) => {{
+                        const col = pal[idx % pal.length];
+                        return `<span class="legend-item"><span class="swatch" style="background:${{col}}"></span>${{escapeHtml(shortGroupName(prefix))}}</span>`;
+                    }})
+                    .join('');
                 const hint = state.view === 'components'
-                    ? 'Double-click any module to inspect its symbols · Node size = module size'
+                    ? 'Double-click module to drill down'
                     : (state.view === 'files'
-                        ? 'Colored by logical component · Curves show cross-file dependencies'
-                        : 'Colored by logical component · Zoom in for symbol labels');
-                el.innerHTML = `<span class="legend-item">${{hint}}</span>`;
+                        ? 'Cross-file dependencies'
+                        : 'Zoom in for symbol labels');
+                const sep = swatches ? '<span class="legend-sep">·</span>' : '';
+                el.innerHTML = `${{swatches}}${{sep}}<span class="legend-item" style="color:var(--text-muted)">${{hint}}</span>`;
             }}
         }}
 
@@ -1598,7 +1766,15 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             const inColor = dark ? '#38bdf8' : '#0284c7';
             const outColor = dark ? '#fb923c' : '#ea580c';
             const baseEdgeColor = dark ? 'rgba(148, 163, 184, ' : 'rgba(71, 85, 105, ';
-            const restAlpha = state.view === 'components' ? 0.24 : (state.view === 'files' ? 0.16 : 0.075);
+            const restAlpha = state.view === 'components' ? 0.22 : (state.view === 'files' ? 0.16 : 0.075);
+            let maxCompWeight = 1;
+            if (state.view === 'components') {{
+                for (let i = 0; i < viewEdges.length; i++) {{
+                    const ew = viewEdges[i].weight || 1;
+                    if (ew > maxCompWeight) maxCompWeight = ew;
+                }}
+            }}
+            const logMaxCompWeight = Math.log1p(maxCompWeight) || 1;
 
             const highlightedEdges = [];
             for (let i = 0; i < viewEdges.length; i++) {{
@@ -1615,7 +1791,13 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 }}
 
                 const compOk = !state.activeComponent || (u.component === state.activeComponent && v.component === state.activeComponent);
-                const alpha = hasFocus ? 0.022 : (compOk ? restAlpha : 0.025);
+                const wNorm = state.view === 'components'
+                    ? Math.log1p(e.weight || 1) / logMaxCompWeight
+                    : 0.5;
+                const baseA = state.view === 'components'
+                    ? (0.075 + 0.34 * Math.pow(wNorm, 1.35))
+                    : restAlpha;
+                const alpha = hasFocus ? 0.022 : (compOk ? baseA : 0.025);
                 if (alpha < 0.02) continue;
 
                 const [x0, y0] = worldToScreen(u.x, u.y);
@@ -1634,20 +1816,21 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 ctx.beginPath();
                 ctx.moveTo(x0, y0);
                 ctx.quadraticCurveTo(cx, cy, x1, y1);
-                ctx.strokeStyle = baseEdgeColor + alpha + ')';
+                ctx.strokeStyle = baseEdgeColor + alpha.toFixed(3) + ')';
                 ctx.lineWidth = state.view === 'components'
-                    ? Math.min(1.0 + Math.log1p(e.weight) * 0.85, 3.8)
+                    ? (0.75 + Math.pow(wNorm, 1.2) * 2.9)
                     : (state.view === 'files' ? Math.min(0.85 + Math.log1p(e.weight) * 0.45, 2.2) : 0.8);
                 ctx.stroke();
 
-                if (state.view === 'components' && !hasFocus && dist > 36) {{
+                const showRestArrow = state.view === 'components' && !hasFocus && dist > 38 && ((e.weight || 1) >= 3 || viewEdges.length <= 45);
+                if (showRestArrow) {{
                     const vr = nodeRadius(v) + 3;
                     const tEnd = Math.max(0.55, 1 - vr / dist);
                     const ax = (1 - tEnd) * (1 - tEnd) * x0 + 2 * (1 - tEnd) * tEnd * cx + tEnd * tEnd * x1;
                     const ay = (1 - tEnd) * (1 - tEnd) * y0 + 2 * (1 - tEnd) * tEnd * cy + tEnd * tEnd * y1;
                     const tx = 2 * (1 - tEnd) * (cx - x0) + 2 * tEnd * (x1 - cx);
                     const ty = 2 * (1 - tEnd) * (cy - y0) + 2 * tEnd * (y1 - cy);
-                    drawArrowhead(ax, ay, Math.atan2(ty, tx), 5.5, baseEdgeColor + (alpha * 1.45) + ')');
+                    drawArrowhead(ax, ay, Math.atan2(ty, tx), 5.5, baseEdgeColor + Math.min(0.75, alpha * 1.4).toFixed(3) + ')');
                 }}
             }}
 
@@ -1721,10 +1904,10 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 ctx.strokeStyle = isPrimary ? (dark ? '#ffffff' : '#0f172a') : ringCol;
                 ctx.stroke();
 
-                // Show member count cleanly inside large component spheres
-                if (state.view === 'components' && r >= 18) {{
-                    ctx.fillStyle = '#ffffff';
-                    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
+                // Show member count cleanly inside component spheres with WCAG-aware contrast
+                if (state.view === 'components' && r >= 11) {{
+                    ctx.fillStyle = contrastText(col);
+                    ctx.font = (r < 16 ? '700 9.5px' : '700 10.5px') + ' -apple-system, BlinkMacSystemFont, Inter, sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(String(n.sizeMetric || ''), sx, sy + 0.5);
@@ -1734,21 +1917,37 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
 
             // 5. Semantic Zoom Labels (collision-free screen-space greedy placement)
             const placedBoxes = [];
-            function tryDrawLabel(text, sx, sy, font, textCol, bgCol, priority) {{
+            const toolbarEl = document.getElementById('top-toolbar');
+            const topBound = toolbarEl ? Math.max(58, toolbarEl.getBoundingClientRect().bottom + 8) : 58;
+            const pillBorder = dark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+            function tryDrawLabel(text, sx, sy, font, textCol, bgCol, priority, avoidNodes, selfId) {{
                 ctx.font = font;
                 const tw = ctx.measureText(text).width;
                 const th = 16;
-                const padX = 6;
+                const padX = 5;
                 const bx = sx - tw * 0.5 - padX;
                 const by = sy - th * 0.5;
                 const bw = tw + padX * 2;
                 const bh = th;
-                if (bx < 8 || bx + bw > w - 8 || by < 58 || by + bh > h - 52) return false;
+                if (bx < 6 || bx + bw > w - 6 || by < topBound || by + bh > h - 52) return false;
                 if (!priority) {{
                     for (let k = 0; k < placedBoxes.length; k++) {{
                         const b = placedBoxes[k];
-                        if (bx < b[0] + b[2] + 4 && bx + bw + 4 > b[0] && by < b[1] + b[3] + 2 && by + bh + 2 > b[1]) {{
+                        if (bx < b[0] + b[2] + 2 && bx + bw + 2 > b[0] && by < b[1] + b[3] + 1 && by + bh + 1 > b[1]) {{
                             return false;
+                        }}
+                    }}
+                    if (avoidNodes) {{
+                        for (let k = 0; k < avoidNodes.length; k++) {{
+                            const an = avoidNodes[k];
+                            if (an.id === selfId) continue;
+                            const clampX = Math.max(bx, Math.min(an.sx, bx + bw));
+                            const clampY = Math.max(by, Math.min(an.sy, by + bh));
+                            const ddx = an.sx - clampX;
+                            const ddy = an.sy - clampY;
+                            if (ddx * ddx + ddy * ddy < (an.r + 2) * (an.r + 2)) {{
+                                return false;
+                            }}
                         }}
                     }}
                 }}
@@ -1758,6 +1957,9 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     ctx.beginPath();
                     ctx.roundRect(bx, by, bw, bh, 5);
                     ctx.fill();
+                    ctx.strokeStyle = pillBorder;
+                    ctx.lineWidth = 0.75;
+                    ctx.stroke();
                 }}
                 ctx.fillStyle = textCol;
                 ctx.textAlign = 'center';
@@ -1767,8 +1969,8 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             }}
 
             const labelText = dark ? '#e2e8f0' : '#0f172a';
-            const labelSub = dark ? 'rgba(226, 232, 240, 0.78)' : 'rgba(15, 23, 42, 0.75)';
-            const pillBg = dark ? 'rgba(9, 14, 26, 0.78)' : 'rgba(255, 255, 255, 0.86)';
+            const labelSub = dark ? 'rgba(226, 232, 240, 0.84)' : 'rgba(15, 23, 42, 0.82)';
+            const pillBg = dark ? 'rgba(9, 14, 26, 0.84)' : 'rgba(255, 255, 255, 0.90)';
 
             if (hasFocus) {{
                 // Always label focused node + its connected neighbors
@@ -1783,15 +1985,27 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     .slice(0, 24)
                     .forEach(nb => {{
                         const [nx, ny] = worldToScreen(nb.x, nb.y);
-                        tryDrawLabel(nb.label, nx, ny + nodeRadius(nb) + 10, '500 10.5px -apple-system, Inter, sans-serif', labelSub, pillBg, false);
+                        const nr = nodeRadius(nb);
+                        const font = '500 10.5px -apple-system, Inter, sans-serif';
+                        if (!tryDrawLabel(nb.label, nx, ny + nr + 10, font, labelSub, pillBg, false)) {{
+                            tryDrawLabel(nb.label, nx, ny - nr - 10, font, labelSub, pillBg, false);
+                        }}
                     }});
             }} else if (state.view === 'components') {{
+                const compCircles = viewNodes.map(n => {{
+                    const [nx, ny] = worldToScreen(n.x, n.y);
+                    return {{ id: n.id, sx: nx, sy: ny, r: nodeRadius(n) }};
+                }});
                 viewNodes
                     .slice()
                     .sort((a, b) => (b.sizeMetric || 0) - (a.sizeMetric || 0))
                     .forEach(n => {{
                         const [sx, sy] = worldToScreen(n.x, n.y);
-                        tryDrawLabel(n.label, sx, sy + nodeRadius(n) + 12, '500 11px -apple-system, Inter, sans-serif', labelText, pillBg, false);
+                        const nr = nodeRadius(n);
+                        const font = '500 11px -apple-system, Inter, sans-serif';
+                        if (!tryDrawLabel(n.label, sx, sy + nr + 12, font, labelText, pillBg, false, compCircles, n.id)) {{
+                            tryDrawLabel(n.label, sx, sy - nr - 12, font, labelText, pillBg, false, compCircles, n.id);
+                        }}
                     }});
             }} else if (state.view === 'files') {{
                 viewNodes
@@ -1800,7 +2014,11 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     .forEach(n => {{
                         if (state.activeComponent && n.component !== state.activeComponent) return;
                         const [sx, sy] = worldToScreen(n.x, n.y);
-                        tryDrawLabel(n.label, sx, sy + nodeRadius(n) + 10, '500 10.5px -apple-system, Inter, sans-serif', labelSub, pillBg, false);
+                        const nr = nodeRadius(n);
+                        const font = '500 10.5px -apple-system, Inter, sans-serif';
+                        if (!tryDrawLabel(n.label, sx, sy + nr + 10, font, labelSub, pillBg, false)) {{
+                            tryDrawLabel(n.label, sx, sy - nr - 10, font, labelSub, pillBg, false);
+                        }}
                     }});
             }} else {{
                 // Symbols semantic zoom: zoomed out -> cluster names; zoomed in -> individual symbols
@@ -1872,7 +2090,8 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             document.getElementById('node-type-badge').textContent = node.type;
             document.getElementById('node-type-dot').style.background = nodeColor(node);
             document.getElementById('node-component-badge').textContent = node.component || 'Unassigned';
-            document.getElementById('node-file').textContent = `${{node.source_file}} · ${{node.lines}}`;
+            document.getElementById('node-file').innerHTML =
+                `<span>${{escapeHtml(node.source_file)}}</span><span class="file-lines">· ${{escapeHtml(node.lines)}}</span>`;
 
             const inc = inAdj.get(node.id) || [];
             const out = outAdj.get(node.id) || [];
@@ -1925,11 +2144,32 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             requestRender();
         }}
 
+        function syncToolbarOffsets() {{
+            const toolbarEl = document.getElementById('top-toolbar');
+            if (!toolbarEl) return;
+            const bottom = Math.ceil(toolbarEl.getBoundingClientRect().bottom);
+            const topOffset = Math.max(60, bottom + 10);
+            document.getElementById('table-view').style.top = topOffset + 'px';
+            document.getElementById('drill-banner').style.top = topOffset + 'px';
+        }}
+
+        function setTableOpen(open) {{
+            const tableEl = document.getElementById('table-view');
+            const btnTable = document.getElementById('btn-table');
+            const bottomBar = document.getElementById('bottom-bar');
+            tableEl.classList.toggle('open', open);
+            btnTable.classList.toggle('active', open);
+            bottomBar.classList.toggle('hidden', open);
+            if (open) {{
+                syncToolbarOffsets();
+                renderTableRows();
+            }}
+        }}
+
         function focusNode(nodeId, animateZoom) {{
             const node = nodeById.get(nodeId);
             if (!node) return;
-            document.getElementById('table-view').classList.remove('open');
-            document.getElementById('btn-table').classList.remove('active');
+            setTableOpen(false);
             showNodeDetails(node);
             setPinned(nodeId);
             if (animateZoom) {{
@@ -1955,24 +2195,29 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             fitToView(members.length ? members : viewNodes);
         }}
 
+        function viewDegree(node) {{
+            return (inAdj.get(node.id) || []).length + (outAdj.get(node.id) || []).length;
+        }}
+
         function updateHubsPlaceholder() {{
             const heading = document.getElementById('hubs-heading');
             heading.textContent = state.view === 'components'
-                ? 'Largest Modules'
+                ? 'Most Connected Modules'
                 : (state.view === 'files' ? 'Most Connected Files' : 'Top Hub Symbols');
             const list = document.getElementById('top-hubs-list');
             list.innerHTML = '';
             const ranked = viewNodes
                 .slice()
-                .sort((a, b) => (b.degree - a.degree) || ((b.sizeMetric || 0) - (a.sizeMetric || 0)))
+                .sort((a, b) => (viewDegree(b) - viewDegree(a)) || ((b.sizeMetric || 0) - (a.sizeMetric || 0)))
                 .slice(0, 8);
             ranked.forEach(item => {{
                 const li = document.createElement('li');
                 li.className = 'hub-item';
+                const deg = viewDegree(item);
                 li.innerHTML = `
                     <span class="swatch" style="background:${{nodeColor(item)}}"></span>
                     <b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{escapeHtml(item.label)}}</b>
-                    <span class="hub-deg">${{item.degree}}</span>
+                    <span class="hub-deg">${{deg}}</span>
                 `;
                 li.addEventListener('click', () => focusNode(item.id, true));
                 list.appendChild(li);
@@ -1983,32 +2228,45 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             const tbody = document.getElementById('symbol-table-body');
             const rows = viewNodes
                 .filter(n => !state.activeComponent || n.component === state.activeComponent)
-                .sort((a, b) => b.degree - a.degree || a.label.localeCompare(b.label));
+                .sort((a, b) => (viewDegree(b) - viewDegree(a)) || a.label.localeCompare(b.label));
             tbody.innerHTML = '';
             rows.forEach(n => {{
+                const inCnt = (inAdj.get(n.id) || []).length;
+                const outCnt = (outAdj.get(n.id) || []).length;
+                const deg = inCnt + outCnt;
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td><span class="swatch" style="background:${{nodeColor(n)}};margin-right:8px"></span><b>${{escapeHtml(n.label)}}</b></td>
+                    <td title="${{escapeHtml(n.label)}}"><div class="tbl-name-cell"><span class="swatch" style="background:${{nodeColor(n)}}"></span><b>${{escapeHtml(n.label)}}</b></div></td>
                     <td>${{escapeHtml(n.type)}}</td>
-                    <td style="color:var(--text-secondary)">${{escapeHtml(n.component)}}</td>
-                    <td style="font-family:ui-monospace,Menlo,monospace;font-size:0.73rem;color:var(--text-secondary)">${{escapeHtml(n.source_file)}}</td>
-                    <td class="num">${{(inAdj.get(n.id) || []).length}}</td>
-                    <td class="num">${{(outAdj.get(n.id) || []).length}}</td>
-                    <td class="num"><b>${{n.degree}}</b></td>
+                    <td style="color:var(--text-secondary)" title="${{escapeHtml(n.component)}}">${{escapeHtml(n.component)}}</td>
+                    <td style="font-family:ui-monospace,Menlo,monospace;font-size:0.73rem;color:var(--text-secondary)" title="${{escapeHtml(n.source_file)}}">${{escapeHtml(n.source_file)}}</td>
+                    <td class="num">${{inCnt}}</td>
+                    <td class="num">${{outCnt}}</td>
+                    <td class="num"><b>${{deg}}</b></td>
                 `;
                 tr.addEventListener('click', () => focusNode(n.id, true));
                 tbody.appendChild(tr);
             }});
         }}
 
+        let hasInitializedCanvas = false;
         function resizeCanvas() {{
             const rect = document.getElementById('graph-container').getBoundingClientRect();
-            state.width = Math.max(rect.width, 200);
-            state.height = Math.max(rect.height, 200);
+            const nextW = Math.max(rect.width, 200);
+            const nextH = Math.max(rect.height, 200);
+            const sizeChanged = hasInitializedCanvas && (Math.abs(nextW - state.width) > 4 || Math.abs(nextH - state.height) > 4);
+            state.width = nextW;
+            state.height = nextH;
             state.dpr = window.devicePixelRatio || 1;
             canvas.width = Math.floor(state.width * state.dpr);
             canvas.height = Math.floor(state.height * state.dpr);
-            requestRender();
+            hasInitializedCanvas = true;
+            syncToolbarOffsets();
+            if (sizeChanged && !state.pinnedId && !state.dragNode) {{
+                fitToView();
+            }} else {{
+                requestRender();
+            }}
         }}
 
         // Pointer interactions (pan, zoom, drag node, click-to-pin, double-click drilldown)
@@ -2178,16 +2436,22 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             const btnTable = document.getElementById('btn-table');
             const tableEl = document.getElementById('table-view');
             btnTable.addEventListener('click', () => {{
-                const open = tableEl.classList.toggle('open');
-                btnTable.classList.toggle('active', open);
-                if (open) renderTableRows();
+                setTableOpen(!tableEl.classList.contains('open'));
             }});
 
+            const SUN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>`;
+            const MOON_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`;
             const btnTheme = document.getElementById('btn-theme');
+            function syncThemeButton() {{
+                const light = state.theme === 'light';
+                btnTheme.innerHTML = light ? MOON_ICON : SUN_ICON;
+                btnTheme.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+            }}
+            syncThemeButton();
             btnTheme.addEventListener('click', () => {{
                 state.theme = state.theme === 'dark' ? 'light' : 'dark';
                 document.documentElement.setAttribute('data-theme', state.theme);
-                btnTheme.textContent = state.theme === 'light' ? 'Dark' : 'Light';
+                syncThemeButton();
                 updateHubsPlaceholder();
                 updateLegend();
                 requestRender();
@@ -2240,7 +2504,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     hits.forEach(hit => {{
                         const div = document.createElement('div');
                         div.className = 'search-item';
-                        div.innerHTML = `<span class="swatch" style="background:${{nodeColor(hit)}}"></span><span>${{escapeHtml(hit.label)}}</span><span class="search-item-meta">${{escapeHtml(hit.source_file)}}</span>`;
+                        div.innerHTML = `<span class="swatch" style="background:${{nodeColor(hit)}}"></span><span>${{escapeHtml(hit.label)}}</span><span class="search-item-meta" title="${{escapeHtml(hit.source_file)}}">${{escapeHtml(compactPath(hit.source_file))}}</span>`;
                         div.addEventListener('click', () => {{
                             resultsBox.style.display = 'none';
                             searchInput.value = hit.label;
