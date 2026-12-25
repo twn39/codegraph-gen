@@ -110,8 +110,8 @@ class RustVisitor(VisitorMixin):
 
             trait_node = node.child_by_field_name("trait")
             if trait_node:
-                trait_name = (
-                    self._extract_rust_type(trait_node) or self.get_text(trait_node)
+                trait_name = self._extract_rust_type(trait_node) or self.get_text(
+                    trait_node
                 )
                 self.emit_relation(type_id, trait_name, "implements")
 
@@ -273,9 +273,7 @@ class RustVisitor(VisitorMixin):
                     full_path = f"{prefix}::{path_name}" if prefix else path_name
                     last_symbol = full_path.split("::")[-1]
                     target_mod = (
-                        full_path.rsplit("::", 1)[0]
-                        if "::" in full_path
-                        else full_path
+                        full_path.rsplit("::", 1)[0] if "::" in full_path else full_path
                     )
                     self.emit_relation(
                         self.file_node_id,

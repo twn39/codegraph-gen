@@ -20,7 +20,9 @@ class NodeSchema(BaseModel):
 class EdgeSchema(BaseModel):
     source: str  # Source node ID
     target: str  # Target node ID
-    relation: str  # 'contains', 'imports', 'calls', 'inherits', 'implements', 'references'
+    relation: (
+        str  # 'contains', 'imports', 'calls', 'inherits', 'implements', 'references'
+    )
     import_map: dict[str, str] = {}  # Maps local name to original symbol name
 
 

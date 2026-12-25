@@ -11,6 +11,9 @@ from codegraph_gen.resolver_steps import (
     DEFAULT_RESOLVER_CHAIN,
     ResolverFn,
     _lookup_class_id,
+    guard_builtin,
+    resolve_current_class,
+    resolve_local_binding,
 )
 from codegraph_gen.resolver_strategy import (
     LanguageResolverStrategy,
@@ -21,6 +24,13 @@ from codegraph_gen.schema import ExtractionResult
 from codegraph_gen.scope import FileSymbolScope
 
 logger = logging.getLogger(__name__)
+
+# Precision guard: lowercase speculative member references only resolve via lexical bindings or enclosing class members
+_LOWERCASE_REF_CHAIN: list[ResolverFn] = [
+    guard_builtin,
+    resolve_local_binding,
+    resolve_current_class,
+]
 
 
 def extract_return_type_from_signature(signature: str, language: str) -> str | None:
@@ -486,9 +496,7 @@ class TypeResolver:
         scope = self.scopes.get(src_file)
         if scope is None:
             return None
-        strategy = self.file_strategies.get(
-            src_file, get_strategy_for_file(src_file)
-        )
+        strategy = self.file_strategies.get(src_file, get_strategy_for_file(src_file))
         return _lookup_class_id(
             short_type,
             source_file=src_file,
@@ -675,8 +683,20 @@ class TypeResolver:
 
                 # Speculative non-call member references: connect if internal, stay silent if external
                 if rel == "references":
-                    resolved_tgt = self.resolve_symbol(src, tgt)
-                    if resolved_tgt and resolved_tgt in self.node_ids and resolved_tgt != src:
+                    head = tgt.replace("::", ".").split(".", 1)[0].strip()
+                    ref_chain = (
+                        _LOWERCASE_REF_CHAIN
+                        if head
+                        and head not in ("self", "this", "cls")
+                        and not head[0].isupper()
+                        else None
+                    )
+                    resolved_tgt = self.resolve_symbol(src, tgt, chain=ref_chain)
+                    if (
+                        resolved_tgt
+                        and resolved_tgt in self.node_ids
+                        and resolved_tgt != src
+                    ):
                         self.G.add_edge(src, resolved_tgt, relation="calls")
                     continue
 

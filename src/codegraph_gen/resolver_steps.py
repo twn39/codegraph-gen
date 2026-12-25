@@ -519,17 +519,43 @@ def resolve_self_reference(ctx: ResolutionContext) -> str | _StopResolution | No
         if enclosing_class_id in ctx.graph_nodes
         else enclosing_class_id
     )
-    return _resolve_member_chain(
+    resolved = _resolve_member_chain(
         enclosing_class_id,
         receiver_type,
         list(ctx.parts[1:]),
         ctx,
     )
+    if (
+        len(ctx.parts) == 2
+        and _strip_call_segment(ctx.parts[1]) == "init"
+        and (resolved is None or resolved == ctx.caller_id)
+        and enclosing_class_id in ctx.node_ids
+        and enclosing_class_id != ctx.caller_id
+    ):
+        return enclosing_class_id
+    return resolved
 
 
 # ---------------------------------------------------------------------------
 # Step 4 — Current lexical / class context
 # ---------------------------------------------------------------------------
+
+
+def _resolve_member_from_method_return(
+    method_id: str,
+    ctx: ResolutionContext,
+) -> str | None:
+    if len(ctx.parts) <= 1:
+        return None
+    next_class = _transfer_return_type(method_id, ctx)
+    if not next_class:
+        return None
+    next_receiver = (
+        ctx.graph_nodes[next_class].get("label", next_class)
+        if next_class in ctx.graph_nodes
+        else next_class
+    )
+    return _resolve_member_chain(next_class, next_receiver, list(ctx.parts[1:]), ctx)
 
 
 def resolve_current_class(ctx: ResolutionContext) -> str | _StopResolution | None:
@@ -554,6 +580,9 @@ def resolve_current_class(ctx: ResolutionContext) -> str | _StopResolution | Non
                     sub_target = f"{target_candidate}.{rest_of_callee}"
                     if sub_target in node_ids:
                         return sub_target
+                    chained = _resolve_member_from_method_return(target_candidate, ctx)
+                    if chained:
+                        return chained
                 return target_candidate
 
     # Cross-file extension / impl members belonging to the enclosing type
@@ -578,6 +607,9 @@ def resolve_current_class(ctx: ResolutionContext) -> str | _StopResolution | Non
                 sub_target = f"{member_id}.{rest_of_callee}"
                 if sub_target in node_ids:
                     return sub_target
+                chained = _resolve_member_from_method_return(member_id, ctx)
+                if chained:
+                    return chained
             return member_id
     return None
 
@@ -765,7 +797,11 @@ def resolve_global_fallback(ctx: ResolutionContext) -> str | _StopResolution | N
         return None
 
     # Static member / metatype access on a workspace type (e.g. ImageAdjustments.default)
-    if len(parts) > 1 and ctx.class_like_symbols and main_symbol in ctx.class_like_symbols:
+    if (
+        len(parts) > 1
+        and ctx.class_like_symbols
+        and main_symbol in ctx.class_like_symbols
+    ):
         type_cands = ctx.class_like_symbols[main_symbol]
         chosen_class: str | None = None
         if len(type_cands) == 1:

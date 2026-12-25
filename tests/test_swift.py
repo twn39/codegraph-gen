@@ -250,5 +250,140 @@ def test_swift_return_type_extraction():
         strategy.extract_return_type("func items() -> [DetectedBarcode]")
         == "DetectedBarcode"
     )
-    assert strategy.extract_return_type("var migrator: DatabaseMigrator") == "DatabaseMigrator"
+    assert (
+        strategy.extract_return_type("var migrator: DatabaseMigrator")
+        == "DatabaseMigrator"
+    )
     assert strategy.extract_return_type("var body: some View") == "View"
+
+
+def test_swift_lowercase_property_references_optional_chain_and_keypath(tmp_path: Path):
+    G = _build(
+        tmp_path,
+        {
+            "Models/BarcodeModels.swift": """
+struct DetectedBarcode {
+    let text: String
+    var webURL: URL? { nil }
+    var searchableText: String { text }
+}
+""",
+            "Models/OCRResult.swift": """
+struct OCRPageResult {
+    var barcodes: [DetectedBarcode]?
+
+    var searchableBarcodeText: String {
+        guard let barcodes else { return "" }
+        return barcodes
+            .map(\\.searchableText)
+            .joined(separator: "\\n")
+    }
+}
+""",
+            "Views/BarcodeView.swift": """
+struct BarcodeDetailView {
+    let barcode: DetectedBarcode
+
+    var headerIconName: String {
+        barcode.webURL != nil ? "link" : "barcode"
+    }
+
+    var headerHost: String {
+        barcode.webURL?.host ?? ""
+    }
+
+    func inspect(item: DetectedBarcode, untyped: ExternalUnknown) {
+        _ = item.webURL
+        _ = untyped.webURL
+    }
+
+    func untypedLocal() {
+        let mystery = makeUnknown()
+        _ = mystery.webURL
+    }
+
+    private var activeBarcode: DetectedBarcode {
+        barcode
+    }
+
+    var activeHeaderIcon: String {
+        activeBarcode.webURL != nil ? "link" : "barcode"
+    }
+}
+""",
+        },
+    )
+
+    assert G.has_edge(
+        "Views/BarcodeView.swift::BarcodeDetailView.headerIconName",
+        "Models/BarcodeModels.swift::DetectedBarcode.webURL",
+    )
+    assert G.has_edge(
+        "Views/BarcodeView.swift::BarcodeDetailView.headerHost",
+        "Models/BarcodeModels.swift::DetectedBarcode.webURL",
+    )
+    assert G.has_edge(
+        "Views/BarcodeView.swift::BarcodeDetailView.inspect",
+        "Models/BarcodeModels.swift::DetectedBarcode.webURL",
+    )
+    assert G.has_edge(
+        "Views/BarcodeView.swift::BarcodeDetailView.activeHeaderIcon",
+        "Models/BarcodeModels.swift::DetectedBarcode.webURL",
+    )
+    assert G.has_edge(
+        "Models/OCRResult.swift::OCRPageResult.searchableBarcodeText",
+        "Models/BarcodeModels.swift::DetectedBarcode.searchableText",
+    )
+    # Precision guard: untyped lowercase receiver must not falsely match via global fallback
+    assert not G.has_edge(
+        "Views/BarcodeView.swift::BarcodeDetailView.untypedLocal",
+        "Models/BarcodeModels.swift::DetectedBarcode.webURL",
+    )
+
+
+def test_swift_extension_self_init_delegation_avoids_self_loop(tmp_path: Path):
+    G = _build(
+        tmp_path,
+        {
+            "Models/DetectedBarcode.swift": """
+struct DetectedBarcode {
+    let id: String
+    let text: String
+}
+""",
+            "Engine/DocBarcodeService.swift": """
+private extension DetectedBarcode {
+    init(from raw: String) {
+        self.init(id: raw, text: raw)
+    }
+}
+""",
+            "Models/ExplicitBox.swift": """
+final class ExplicitBox {
+    let value: Int
+    init(value: Int) {
+        self.value = value
+    }
+}
+""",
+            "Engine/ExplicitBox+Convenience.swift": """
+extension ExplicitBox {
+    convenience init() {
+        self.init(value: 0)
+    }
+}
+""",
+        },
+    )
+
+    ext_init = "Engine/DocBarcodeService.swift::DetectedBarcode.init"
+    primary_struct = "Models/DetectedBarcode.swift::DetectedBarcode"
+    assert not G.has_edge(ext_init, ext_init)
+    assert G.has_edge(ext_init, primary_struct)
+    assert G.edges[ext_init, primary_struct]["relation"] == "calls"
+
+    conv_init = "Engine/ExplicitBox+Convenience.swift::ExplicitBox.init"
+    primary_init = "Models/ExplicitBox.swift::ExplicitBox.init"
+    assert not G.has_edge(conv_init, conv_init)
+    assert G.has_edge(conv_init, primary_init)
+    assert G.edges[conv_init, primary_init]["relation"] == "calls"

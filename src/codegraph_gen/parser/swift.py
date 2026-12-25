@@ -147,7 +147,7 @@ class SwiftVisitor(VisitorMixin):
                         identifiers.append(strip_swift_backticks(self.get_text(child)))
                     elif child.type == ":":
                         seen_colon = True
-                    elif seen_colon and not type_name:
+                    elif seen_colon:
                         res = self._extract_type_name(child)
                         if res:
                             type_name = res
@@ -302,7 +302,11 @@ class SwiftVisitor(VisitorMixin):
     def visit_import_declaration(self, node: tree_sitter.Node) -> None:
         path_parts = []
         for child in node.children:
-            if child.type in ("simple_identifier", "navigation_expression", "identifier"):
+            if child.type in (
+                "simple_identifier",
+                "navigation_expression",
+                "identifier",
+            ):
                 path_parts.append(self.get_text(child))
         if path_parts:
             import_path = ".".join(path_parts)
@@ -311,15 +315,59 @@ class SwiftVisitor(VisitorMixin):
 
     def visit_call_expression(self, node: tree_sitter.Node) -> None:
         func_node = None
+        call_suffix = None
         for child in node.children:
-            if child.type in ("simple_identifier", "navigation_expression"):
+            if func_node is None and child.type in (
+                "simple_identifier",
+                "navigation_expression",
+            ):
                 func_node = child
-                break
+            elif child.type == "call_suffix":
+                call_suffix = child
         if func_node:
             callee_name = self.get_text(func_node)
             caller_id = self._effective_parent_id()
             self.emit_relation(caller_id, callee_name, "calls")
+            if func_node.type == "navigation_expression" and call_suffix is not None:
+                self._emit_keypath_references(func_node, call_suffix, caller_id)
         self.generic_visit(node)
+
+    def _emit_keypath_references(
+        self,
+        func_node: tree_sitter.Node,
+        call_suffix: tree_sitter.Node,
+        caller_id: str,
+    ) -> None:
+        receiver_parts = [
+            p.strip() for p in self.get_text(func_node).split(".") if p.strip()
+        ]
+        if len(receiver_parts) < 2:
+            return
+        receiver_head = receiver_parts[0]
+        if not _IDENT_RE.match(receiver_head) or receiver_head == "Self":
+            return
+
+        for child in call_suffix.children:
+            if child.type != "value_arguments":
+                continue
+            for arg in child.children:
+                if arg.type != "value_argument":
+                    continue
+                for arg_child in arg.children:
+                    if arg_child.type != "navigation_expression":
+                        continue
+                    if not any(
+                        gc.type == "key_path_expression" for gc in arg_child.children
+                    ):
+                        continue
+                    kp_text = self.get_text(arg_child).lstrip("\\")
+                    kp_parts = [p.strip() for p in kp_text.split(".") if p.strip()]
+                    if kp_parts and all(_IDENT_RE.match(p) for p in kp_parts):
+                        self.emit_relation(
+                            caller_id,
+                            f"{receiver_head}.{'.'.join(kp_parts)}",
+                            "references",
+                        )
 
     def visit_navigation_expression(self, node: tree_sitter.Node) -> None:
         parent = node.parent
@@ -336,16 +384,22 @@ class SwiftVisitor(VisitorMixin):
             )
             == node
         )
-        is_nested_nav = parent is not None and parent.type == "navigation_expression"
+        is_plain_nested_nav = (
+            parent is not None
+            and parent.type == "navigation_expression"
+            and not any(c.type in ("?", "!") for c in parent.children)
+        )
 
-        if not is_direct_callee and not is_nested_nav:
+        if not is_direct_callee and not is_plain_nested_nav:
             expr_text = self.get_text(node)
             parts = [p.strip() for p in expr_text.split(".") if p.strip()]
-            if len(parts) >= 2 and all(_IDENT_RE.match(p) for p in parts):
-                head = parts[0]
-                if head == "self" or (head[0].isupper() and head != "Self"):
-                    caller_id = self._effective_parent_id()
-                    self.emit_relation(caller_id, expr_text, "references")
+            if (
+                len(parts) >= 2
+                and all(_IDENT_RE.match(p) for p in parts)
+                and parts[0] != "Self"
+            ):
+                caller_id = self._effective_parent_id()
+                self.emit_relation(caller_id, ".".join(parts), "references")
 
         self.generic_visit(node)
 
