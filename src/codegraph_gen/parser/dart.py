@@ -57,9 +57,6 @@ class DartVisitor(VisitorMixin):
     def visit_class_definition(self, node: tree_sitter.Node) -> None:
         self._visit_class_like(node, "class")
 
-    def visit_class_type_alias(self, node: tree_sitter.Node) -> None:
-        self._visit_class_like(node, "class")
-
     def visit_extension_type_declaration(self, node: tree_sitter.Node) -> None:
         self._visit_class_like(node, "type")
 
@@ -174,10 +171,27 @@ class DartVisitor(VisitorMixin):
             self.generic_visit(node)
 
     def visit_extension_declaration(self, node: tree_sitter.Node) -> None:
-        name_node = next((c for c in node.children if c.type == "identifier"), None)
-        ext_name = self.get_text(name_node) if name_node else "extension"
+        name_node = None
+        target_type_node = None
+        seen_on = False
+        for c in node.children:
+            if c.type == "on":
+                seen_on = True
+            elif not seen_on and c.type == "identifier" and name_node is None:
+                name_node = c
+            elif seen_on and c.type == "type_identifier" and target_type_node is None:
+                target_type_node = c
+
+        target_type = self.get_text(target_type_node) if target_type_node else None
+        ext_name = self.get_text(name_node) if name_node else target_type or "extension"
         parent_id = self.get_current_parent_id()
         ext_id = f"{self.rel_path}::{ext_name}"
+
+        if target_type and (name_node is None or ext_name == target_type):
+            # Unnamed or same-name extension: attach members directly to target type namespace
+            with self.scope.push(f"{self.rel_path}::{target_type}", "extension"):
+                self.generic_visit(node)
+            return
 
         self.emit_symbol(
             node=node,
@@ -188,6 +202,8 @@ class DartVisitor(VisitorMixin):
             signature=self.parser._get_signature(node, self.source),
             docstring=self.parser._get_docstring(node, self.source),
         )
+        if target_type:
+            self.emit_relation(ext_id, target_type, "inherits")
 
         with self.scope.push(ext_id, "extension"):
             self.generic_visit(node)
@@ -308,7 +324,7 @@ class DartVisitor(VisitorMixin):
                             if c.type == "type_identifier":
                                 type_name = self.get_text(c)
                                 break
-                            elif c.type == "value" or c.type == "identifier":
+                            elif c.type == "identifier":
                                 type_name = self.get_text(c)
 
                         if var_name and type_name:
@@ -414,7 +430,7 @@ class DartParser(BaseParser):
         # Check previous sibling comments
         doc_lines = []
         prev = node.prev_sibling
-        while prev and prev.type in ("comment", "line_comment", "block_comment"):
+        while prev and prev.type == "comment":
             comment_text = (
                 source[prev.start_byte : prev.end_byte]
                 .decode("utf-8", errors="replace")

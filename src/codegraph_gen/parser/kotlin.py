@@ -25,6 +25,40 @@ class KotlinVisitor(VisitorMixin):
     def __init__(self, ctx: ASTParsingContext, parser):
         super().__init__(ctx, parser)
         self.file_node_id = ctx.rel_path
+        self._nodes_by_id: dict[str, NodeSchema] = {}
+
+    def add_node(self, node: NodeSchema) -> None:
+        super().add_node(node)
+        self._nodes_by_id[node.id] = node
+
+    def _make_symbol_id(self, name: str) -> str:
+        parent_id = self.get_current_parent_id()
+        if "::" in parent_id:
+            return f"{parent_id}.{name}"
+        return f"{self.rel_path}::{name}"
+
+    def _extract_kt_type(self, kt_node: tree_sitter.Node | None) -> str | None:
+        if kt_node is None:
+            return None
+        if kt_node.type == "user_type":
+            id_node = next(
+                (c for c in kt_node.children if c.type == "identifier"),
+                None,
+            )
+            if id_node:
+                return self.get_text(id_node)
+        elif kt_node.type == "call_expression":
+            callee = kt_node.child_by_field_name("constructor") or next(
+                (c for c in kt_node.children if c.type == "identifier"),
+                None,
+            )
+            if callee:
+                return self.get_text(callee)
+        for child in kt_node.children:
+            res = self._extract_kt_type(child)
+            if res:
+                return res
+        return None
 
     def visit_class_declaration(self, node: tree_sitter.Node) -> None:
         self._visit_type(node, "class_declaration")
@@ -37,11 +71,15 @@ class KotlinVisitor(VisitorMixin):
         if name_node:
             class_name = self.get_text(name_node)
             parent_id = self.get_current_parent_id()
-            class_id = f"{self.rel_path}::{class_name}"
+            class_id = self._make_symbol_id(class_name)
 
             if node_type == "class_declaration":
-                is_interface = any(c.type == "interface" for c in node.children)
-                sym_type = "interface" if is_interface else "class"
+                if any(c.type == "interface" for c in node.children):
+                    sym_type = "interface"
+                elif any(c.type == "enum_class_body" for c in node.children):
+                    sym_type = "enum"
+                else:
+                    sym_type = "class"
             else:
                 sym_type = "class"
 
@@ -91,42 +129,70 @@ class KotlinVisitor(VisitorMixin):
         else:
             self.generic_visit(node)
 
+    def visit_property_declaration(self, node: tree_sitter.Node) -> None:
+        if self.scope.current_type in ("class", "interface", "enum"):
+            enclosing = self.get_current_parent_id()
+            var_decl = next(
+                (c for c in node.children if c.type == "variable_declaration"), None
+            )
+            val_expr = next(
+                (c for c in node.children if c.type == "call_expression"), None
+            )
+            if var_decl:
+                id_node = next(
+                    (c for c in var_decl.children if c.type == "identifier"), None
+                )
+                type_node = next(
+                    (c for c in var_decl.children if c.type == "user_type"), None
+                )
+                if id_node:
+                    var_name = self.get_text(id_node)
+                    t_name = (
+                        self._extract_kt_type(type_node)
+                        if type_node
+                        else self._extract_kt_type(val_expr)
+                    )
+                    if t_name:
+                        owner = self._nodes_by_id.get(enclosing)
+                        if owner is not None:
+                            owner.local_bindings[var_name] = t_name
+        self.generic_visit(node)
+
     def visit_function_declaration(self, node: tree_sitter.Node) -> None:
         name_node = node.child_by_field_name("name")
         if name_node:
             func_name = self.get_text(name_node)
             parent_id = self.get_current_parent_id()
             parent_type = self.scope.current_type
+            contains_parent = parent_id
 
-            if parent_type in ("class", "interface"):
+            # Detect Kotlin extension function: fun Receiver.foo()
+            receiver_type = None
+            if parent_type not in ("class", "interface", "enum"):
+                for child in node.children:
+                    if child == name_node:
+                        break
+                    if child.type == "user_type":
+                        receiver_type = self._extract_kt_type(child)
+                        break
+
+            if parent_type in ("class", "interface", "enum"):
                 func_id = f"{parent_id}.{func_name}"
+                sym_type = "method"
+            elif receiver_type:
+                ext_owner = f"{self.rel_path}::{receiver_type}"
+                func_id = f"{ext_owner}.{func_name}"
+                contains_parent = (
+                    ext_owner if ext_owner in self._nodes_by_id else self.file_node_id
+                )
                 sym_type = "method"
             else:
                 func_id = f"{self.rel_path}::{func_name}"
                 sym_type = "function"
 
-            local_bindings = {}
+            local_bindings: dict[str, str] = {}
 
-            def extract_type_from_kt_node(kt_node):
-                if kt_node.type == "user_type":
-                    id_node = next(
-                        (c for c in kt_node.children if c.type == "identifier"),
-                        None,
-                    )
-                    if id_node:
-                        return self.get_text(id_node)
-                elif kt_node.type == "call_expression":
-                    callee = kt_node.child_by_field_name("constructor") or next(
-                        (c for c in kt_node.children if c.type == "identifier"),
-                        None,
-                    )
-                    if callee:
-                        return self.get_text(callee)
-                for child in kt_node.children:
-                    res = extract_type_from_kt_node(child)
-                    if res:
-                        return res
-                return None
+            extract_type_from_kt_node = self._extract_kt_type
 
             def collect_local_bindings(n):
                 if n.type == "parameter":
@@ -185,7 +251,7 @@ class KotlinVisitor(VisitorMixin):
                 name=func_name,
                 sym_type=sym_type,
                 symbol_id=func_id,
-                parent_id=parent_id,
+                parent_id=contains_parent,
                 signature=self.parser._get_signature(node, self.source),
                 docstring=self.parser._get_docstring(node, self.source),
                 local_bindings=local_bindings,
@@ -250,7 +316,7 @@ class KotlinParser(BaseParser):
         docstring = ""
         prev = node.prev_sibling
         comments = []
-        while prev and prev.type in ("comment", "line_comment", "block_comment"):
+        while prev and prev.type in ("line_comment", "block_comment"):
             comment_text = source[prev.start_byte : prev.end_byte].decode(
                 "utf-8", errors="replace"
             )
@@ -274,6 +340,7 @@ class KotlinParser(BaseParser):
         for child in node.children:
             if child.type in (
                 "class_body",
+                "enum_class_body",
                 "function_body",
                 "block",
             ):

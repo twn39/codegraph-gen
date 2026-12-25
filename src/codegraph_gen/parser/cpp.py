@@ -278,7 +278,7 @@ class CCppParser(BaseParser):
         docstring = ""
         prev = node.prev_sibling
         comments = []
-        while prev and prev.type in ("comment", "line_comment", "block_comment"):
+        while prev and prev.type == "comment":
             comment_text = source[prev.start_byte : prev.end_byte].decode(
                 "utf-8", errors="replace"
             )

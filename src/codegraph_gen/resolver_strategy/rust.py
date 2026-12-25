@@ -39,7 +39,10 @@ class RustStrategy(LanguageResolverStrategy):
         return extract_arrow_return_type(signature)
 
     def get_import_path_candidates(self, target: str) -> list[str]:
-        target_path_part = target.replace("::", "/").replace(".", "/")
+        clean = target
+        for prefix in ("crate::", "self::", "super::"):
+            clean = clean.removeprefix(prefix)
+        target_path_part = clean.replace("::", "/").replace(".", "/")
         return [
             target_path_part,
             target_path_part + ".rs",

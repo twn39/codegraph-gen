@@ -314,38 +314,22 @@ class PythonVisitor(VisitorMixin):
         module_node = node.child_by_field_name("module_name")
         module_name = self.get_text(module_node) if module_node else ""
 
-        dots = ""
-        for child in node.children:
-            if child.type == "relative_source":
-                dots = self.get_text(child)
-                break
-
-        target_module = dots + module_name
+        target_module = module_name
         import_map: dict[str, str] = {}
         import_items = []
 
         start_collecting = False
         for child in node.children:
-            if (module_node and child == module_node) or (
-                child.type == "relative_source" and not start_collecting
-            ):
+            if module_node and child == module_node:
                 start_collecting = True
                 continue
-            if start_collecting:
-                if child.type == "wildcard_import" or child.type in (
-                    "dotted_name",
-                    "aliased_import",
-                    "identifier",
-                ):
-                    import_items.append(child)
-                elif child.type == "import_list":
-                    for sub_child in child.children:
-                        if sub_child.type in (
-                            "dotted_name",
-                            "aliased_import",
-                            "identifier",
-                        ):
-                            import_items.append(sub_child)
+            if start_collecting and child.type in (
+                "wildcard_import",
+                "dotted_name",
+                "aliased_import",
+                "identifier",
+            ):
+                import_items.append(child)
 
         for item in import_items:
             if item.type == "wildcard_import":

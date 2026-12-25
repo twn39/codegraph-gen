@@ -26,11 +26,38 @@ class RustVisitor(VisitorMixin):
         super().__init__(ctx, parser)
         self.file_node_id = ctx.rel_path
         self.current_impl_type = None
+        self._nodes_by_id: dict[str, NodeSchema] = {}
+
+    def add_node(self, node: NodeSchema) -> None:
+        super().add_node(node)
+        self._nodes_by_id[node.id] = node
+
+    def _extract_rust_type(self, type_node: tree_sitter.Node | None) -> str | None:
+        if type_node is None:
+            return None
+        if type_node.type == "type_identifier":
+            return self.get_text(type_node)
+        if type_node.type in (
+            "pointer_type",
+            "reference_type",
+            "array_type",
+        ):
+            for child in type_node.children:
+                if child.type not in ("&", "*", "mutable_specifier", "const"):
+                    res = self._extract_rust_type(child)
+                    if res:
+                        return res
+        elif type_node.type == "generic_type":
+            type_id_node = type_node.child_by_field_name("type")
+            if type_id_node:
+                return self._extract_rust_type(type_id_node)
+        return None
 
     def get_impl_type(self, impl_node) -> str | None:
         type_node = impl_node.child_by_field_name("type")
         if type_node:
-            return self.get_text(type_node)
+            extracted = self._extract_rust_type(type_node)
+            return extracted or self.get_text(type_node)
         return None
 
     def visit_struct_item(self, node: tree_sitter.Node) -> None:
@@ -48,6 +75,20 @@ class RustVisitor(VisitorMixin):
             item_name = self.get_text(name_node)
             item_id = f"{self.rel_path}::{item_name}"
 
+            field_bindings: dict[str, str] = {}
+            if sym_type == "struct":
+                for child in node.children:
+                    if child.type == "field_declaration_list":
+                        for fnode in child.children:
+                            if fnode.type == "field_declaration":
+                                fname_node = fnode.child_by_field_name("name")
+                                ftype_node = fnode.child_by_field_name("type")
+                                if fname_node and ftype_node:
+                                    ftype = self._extract_rust_type(ftype_node)
+                                    if ftype:
+                                        field_bindings[self.get_text(fname_node)] = (
+                                            ftype
+                                        )
             self.emit_symbol(
                 node=node,
                 name=item_name,
@@ -56,6 +97,7 @@ class RustVisitor(VisitorMixin):
                 parent_id=self.file_node_id,
                 signature=self.parser._get_signature(node, self.source),
                 docstring=self.parser._get_docstring(node, self.source),
+                local_bindings=field_bindings,
             )
         self.generic_visit(node)
 
@@ -68,7 +110,9 @@ class RustVisitor(VisitorMixin):
 
             trait_node = node.child_by_field_name("trait")
             if trait_node:
-                trait_name = self.get_text(trait_node)
+                trait_name = (
+                    self._extract_rust_type(trait_node) or self.get_text(trait_node)
+                )
                 self.emit_relation(type_id, trait_name, "implements")
 
         self.generic_visit(node)
@@ -80,35 +124,20 @@ class RustVisitor(VisitorMixin):
             func_name = self.get_text(name_node)
 
             if self.current_impl_type:
-                parent_id = f"{self.rel_path}::{self.current_impl_type}"
-                func_id = f"{parent_id}.{func_name}"
+                type_id = f"{self.rel_path}::{self.current_impl_type}"
+                func_id = f"{type_id}.{func_name}"
+                contains_parent = (
+                    type_id if type_id in self._nodes_by_id else self.file_node_id
+                )
                 sym_type = "method"
             else:
-                parent_id = self.file_node_id
+                contains_parent = self.file_node_id
                 func_id = f"{self.rel_path}::{func_name}"
                 sym_type = "function"
 
-            local_bindings = {}
+            local_bindings: dict[str, str] = {}
 
-            def extract_rust_type(type_node) -> str | None:
-                if type_node.type == "type_identifier":
-                    return self.get_text(type_node)
-                elif type_node.type in (
-                    "pointer_type",
-                    "reference_type",
-                    "sliced_type",
-                    "array_type",
-                ):
-                    for child in type_node.children:
-                        if child.type not in ("&", "*", "mut", "const"):
-                            res = extract_rust_type(child)
-                            if res:
-                                return res
-                elif type_node.type == "generic_type":
-                    type_id_node = type_node.child_by_field_name("type")
-                    if type_id_node:
-                        return extract_rust_type(type_id_node)
-                return None
+            extract_rust_type = self._extract_rust_type
 
             def collect_local_bindings(n):
                 if n.type == "parameter":
@@ -193,7 +222,7 @@ class RustVisitor(VisitorMixin):
                 name=func_name,
                 sym_type=sym_type,
                 symbol_id=func_id,
-                parent_id=parent_id,
+                parent_id=contains_parent,
                 signature=self.parser._get_signature(node, self.source),
                 docstring=self.parser._get_docstring(node, self.source),
                 local_bindings=local_bindings,
@@ -201,60 +230,39 @@ class RustVisitor(VisitorMixin):
         self.generic_visit(node)
 
     def visit_use_declaration(self, node: tree_sitter.Node) -> None:
-        def parse_use_item(n, prefix=""):
-            if n.type == "use_path":
-                parts = []
-                use_list_node = None
-                as_clause_node = None
-
-                for child in n.children:
-                    if child.type == "use_list":
-                        use_list_node = child
-                    elif child.type == "use_as_clause":
-                        as_clause_node = child
-                    elif child.type in (
-                        "identifier",
-                        "scoped_identifier",
-                        "use_path",
-                    ):
-                        parts.append(self.get_text(child))
-
-                current_path = "::".join(parts)
-                full_path = f"{prefix}::{current_path}" if prefix else current_path
-
-                if use_list_node:
-                    for sub in use_list_node.children:
+        def parse_use_item(n: tree_sitter.Node, prefix: str = "") -> None:
+            if n.type == "scoped_use_list":
+                path_node = n.child_by_field_name("path")
+                list_node = n.child_by_field_name("list")
+                current_path = self.get_text(path_node) if path_node else ""
+                full_path = (
+                    f"{prefix}::{current_path}"
+                    if prefix and current_path
+                    else (current_path or prefix)
+                )
+                if list_node:
+                    for sub in list_node.children:
                         if sub.type in (
-                            "use_path",
+                            "scoped_use_list",
                             "identifier",
                             "scoped_identifier",
                             "use_as_clause",
+                            "use_wildcard",
+                            "self",
                         ):
                             parse_use_item(sub, full_path)
-                elif as_clause_node:
-                    path_node = as_clause_node.child_by_field_name("path")
-                    alias_node = as_clause_node.child_by_field_name("alias")
-                    if path_node and alias_node:
-                        sub_path = self.get_text(path_node)
-                        alias_name = self.get_text(alias_node)
-                        item_path = (
-                            f"{full_path}::{sub_path}" if full_path else sub_path
-                        )
-                        last_symbol = item_path.split("::")[-1]
-                        self.emit_relation(
-                            self.file_node_id,
-                            item_path,
-                            "imports",
-                            import_map={alias_name: last_symbol},
-                        )
-                else:
-                    last_symbol = full_path.split("::")[-1]
-                    self.emit_relation(
-                        self.file_node_id,
-                        full_path,
-                        "imports",
-                        import_map={last_symbol: last_symbol},
-                    )
+
+            elif n.type == "use_list":
+                for sub in n.children:
+                    if sub.type in (
+                        "scoped_use_list",
+                        "identifier",
+                        "scoped_identifier",
+                        "use_as_clause",
+                        "use_wildcard",
+                        "self",
+                    ):
+                        parse_use_item(sub, prefix)
 
             elif n.type == "use_as_clause":
                 path_node = n.child_by_field_name("path")
@@ -264,62 +272,65 @@ class RustVisitor(VisitorMixin):
                     alias_name = self.get_text(alias_node)
                     full_path = f"{prefix}::{path_name}" if prefix else path_name
                     last_symbol = full_path.split("::")[-1]
+                    target_mod = (
+                        full_path.rsplit("::", 1)[0]
+                        if "::" in full_path
+                        else full_path
+                    )
                     self.emit_relation(
                         self.file_node_id,
-                        full_path,
+                        target_mod,
                         "imports",
                         import_map={alias_name: last_symbol},
                     )
+
+            elif n.type == "use_wildcard":
+                if prefix:
+                    self.emit_relation(
+                        self.file_node_id,
+                        prefix,
+                        "imports",
+                        import_map={"*": "*"},
+                    )
+
             elif n.type in ("identifier", "scoped_identifier"):
                 name = self.get_text(n)
                 full_path = f"{prefix}::{name}" if prefix else name
                 last_symbol = full_path.split("::")[-1]
+                target_mod = (
+                    full_path.rsplit("::", 1)[0] if "::" in full_path else full_path
+                )
                 self.emit_relation(
                     self.file_node_id,
-                    full_path,
+                    target_mod,
                     "imports",
                     import_map={last_symbol: last_symbol},
                 )
-            elif n.type == "self_literal":
-                full_path = prefix
-                last_symbol = full_path.split("::")[-1] if full_path else "self"
+
+            elif n.type == "self" and prefix:
+                last_symbol = prefix.split("::")[-1]
                 self.emit_relation(
                     self.file_node_id,
-                    full_path,
+                    prefix,
                     "imports",
                     import_map={last_symbol: last_symbol},
                 )
 
         for child in node.children:
             if child.type in (
-                "use_path",
+                "scoped_use_list",
                 "use_list",
                 "identifier",
                 "scoped_identifier",
                 "use_as_clause",
+                "use_wildcard",
             ):
                 parse_use_item(child)
         self.generic_visit(node)
 
     def visit_call_expression(self, node: tree_sitter.Node) -> None:
-        self._visit_call(node, "call_expression")
-
-    def visit_method_call_expression(self, node: tree_sitter.Node) -> None:
-        self._visit_call(node, "method_call_expression")
-
-    def _visit_call(self, node: tree_sitter.Node, node_type: str) -> None:
-        callee_name = None
-        if node_type == "call_expression":
-            func_node = node.child_by_field_name("function")
-            if func_node:
-                callee_name = self.get_text(func_node)
-        else:
-            value_node = node.child_by_field_name("value")
-            name_node = node.child_by_field_name("name")
-            if value_node and name_node:
-                receiver = self.get_text(value_node)
-                method = self.get_text(name_node)
-                callee_name = f"{receiver}.{method}"
+        func_node = node.child_by_field_name("function")
+        callee_name = self.get_text(func_node) if func_node else None
 
         if callee_name:
             caller_id = self.file_node_id

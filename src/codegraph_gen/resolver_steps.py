@@ -84,8 +84,22 @@ def _find_enclosing_class_id(
     return None
 
 
+def _has_class_field(
+    class_id: str,
+    member: str,
+    graph_nodes,
+    class_ancestors=None,
+) -> bool:
+    """Return True if *member* is declared in *class_id* or any MRO ancestor's local_bindings."""
+    ancestors = class_ancestors.get(class_id, ()) if class_ancestors else ()
+    for cid in (class_id, *ancestors):
+        if cid in graph_nodes and member in graph_nodes[cid].get("local_bindings", {}):
+            return True
+    return False
+
+
 def _lookup_lexical_binding(ctx: ResolutionContext) -> str | None:
-    """Look up ctx.main_symbol in caller's local_bindings or enclosing function scopes."""
+    """Look up ctx.main_symbol in caller's local_bindings, enclosing closures, or enclosing class fields."""
     if ctx.main_symbol in ctx.local_bindings:
         return ctx.local_bindings[ctx.main_symbol]
     for scope_id in _iter_enclosing_scopes(
@@ -101,6 +115,20 @@ def _lookup_lexical_binding(ctx: ResolutionContext) -> str | None:
         bindings = sdata.get("local_bindings", {})
         if ctx.main_symbol in bindings:
             return bindings[ctx.main_symbol]
+
+    # Fall back to enclosing class (including cross-file extension/impl primary type) & MRO fields
+    enclosing_class_id = _resolve_enclosing_class_id(ctx)
+    if enclosing_class_id and enclosing_class_id in ctx.graph_nodes:
+        class_ancestors = getattr(ctx, "class_ancestors", None)
+        ancestors = (
+            class_ancestors.get(enclosing_class_id, ()) if class_ancestors else ()
+        )
+        for cid in (enclosing_class_id, *ancestors):
+            if cid not in ctx.graph_nodes:
+                continue
+            bindings = ctx.graph_nodes[cid].get("local_bindings", {})
+            if ctx.main_symbol in bindings:
+                return bindings[ctx.main_symbol]
     return None
 
 
@@ -202,7 +230,8 @@ def _lookup_class_id(
             matched_nids = [
                 nid
                 for nid in node_ids
-                if graph_nodes[nid].get("type")
+                if nid in graph_nodes
+                and graph_nodes[nid].get("type")
                 in ("class", "struct", "interface", "enum")
                 and graph_nodes[nid].get("label") == cand
             ]
@@ -444,6 +473,32 @@ def _resolve_local_binding_impl(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_enclosing_class_id(ctx: ResolutionContext) -> str | None:
+    """Resolve the caller's enclosing class ID, including cross-file extension/impl methods."""
+    enclosing_class_id = _find_enclosing_class_id(
+        ctx.caller_id, ctx.parent_of, ctx.graph_nodes
+    )
+    if not enclosing_class_id:
+        return None
+    if not ctx.graph_nodes or enclosing_class_id in ctx.graph_nodes:
+        return enclosing_class_id
+    short_type = (
+        enclosing_class_id.rsplit("::", 1)[-1]
+        if "::" in enclosing_class_id
+        else enclosing_class_id
+    )
+    primary = _lookup_class_id(
+        short_type,
+        source_file=ctx.source_file,
+        scope=ctx.scope,
+        node_ids=ctx.node_ids,
+        graph_nodes=ctx.graph_nodes,
+        strategy=ctx.strategy,
+        class_like_symbols=getattr(ctx, "class_like_symbols", None),
+    )
+    return primary or enclosing_class_id
+
+
 def resolve_self_reference(ctx: ResolutionContext) -> str | _StopResolution | None:
     """
     Resolve ``self.foo``, ``this.foo``, or ``cls.foo`` to a member on the
@@ -455,9 +510,7 @@ def resolve_self_reference(ctx: ResolutionContext) -> str | _StopResolution | No
     if ctx.main_symbol not in ("self", "this", "cls") or len(ctx.parts) <= 1:
         return None
 
-    enclosing_class_id = _find_enclosing_class_id(
-        ctx.caller_id, ctx.parent_of, ctx.graph_nodes
-    )
+    enclosing_class_id = _resolve_enclosing_class_id(ctx)
     if not enclosing_class_id:
         return None
 
@@ -502,6 +555,30 @@ def resolve_current_class(ctx: ResolutionContext) -> str | _StopResolution | Non
                     if sub_target in node_ids:
                         return sub_target
                 return target_candidate
+
+    # Cross-file extension / impl members belonging to the enclosing type
+    enclosing_class_id = _resolve_enclosing_class_id(ctx)
+    if enclosing_class_id and enclosing_class_id in ctx.graph_nodes:
+        receiver_type = ctx.graph_nodes[enclosing_class_id].get(
+            "label", enclosing_class_id
+        )
+        member_id = _find_method_on_class(
+            enclosing_class_id,
+            main_symbol,
+            main_symbol,
+            node_ids=node_ids,
+            graph_nodes=ctx.graph_nodes,
+            receiver_type=receiver_type,
+            global_symbol_map=getattr(ctx, "global_symbol_map", None),
+            methods_by_class=getattr(ctx, "methods_by_class", None),
+            class_ancestors=class_ancestors,
+        )
+        if member_id:
+            if rest_of_callee:
+                sub_target = f"{member_id}.{rest_of_callee}"
+                if sub_target in node_ids:
+                    return sub_target
+            return member_id
     return None
 
 
@@ -686,6 +763,37 @@ def resolve_global_fallback(ctx: ResolutionContext) -> str | _StopResolution | N
         or main_symbol in ctx.scope.imported_symbols
     ):
         return None
+
+    # Static member / metatype access on a workspace type (e.g. ImageAdjustments.default)
+    if len(parts) > 1 and ctx.class_like_symbols and main_symbol in ctx.class_like_symbols:
+        type_cands = ctx.class_like_symbols[main_symbol]
+        chosen_class: str | None = None
+        if len(type_cands) == 1:
+            chosen_class = type_cands[0]
+        elif len(type_cands) > 1:
+            caller_parent_dir = Path(source_file).parent
+            near_types = [
+                c
+                for c in type_cands
+                if Path(graph_nodes[c]["source_file"]).parent == caller_parent_dir
+            ]
+            if len(near_types) == 1:
+                chosen_class = near_types[0]
+        if chosen_class:
+            resolved_member = _resolve_member_chain(
+                chosen_class, main_symbol, list(parts[1:]), ctx
+            )
+            if resolved_member:
+                return resolved_member
+            if len(parts) == 2:
+                member = parts[1]
+                if member in ("self", "Type", "class") or _has_class_field(
+                    chosen_class,
+                    member,
+                    graph_nodes,
+                    getattr(ctx, "class_ancestors", None),
+                ):
+                    return chosen_class
 
     search_label = parts[-1] if len(parts) > 1 else main_symbol
     if len(parts) > 1 and ctx.strategy.is_common_builtin_method(search_label):

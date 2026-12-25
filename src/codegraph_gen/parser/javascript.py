@@ -26,6 +26,38 @@ class JavaScriptVisitor(VisitorMixin):
     def __init__(self, ctx: ASTParsingContext, parser):
         super().__init__(ctx, parser)
         self.file_node_id = ctx.rel_path
+        self._nodes_by_id: dict[str, NodeSchema] = {}
+
+    def add_node(self, node: NodeSchema) -> None:
+        super().add_node(node)
+        self._nodes_by_id[node.id] = node
+
+    def _extract_heritage_names(self, node: tree_sitter.Node) -> list[str]:
+        names: list[str] = []
+
+        def walk(n: tree_sitter.Node) -> None:
+            if n.type in (
+                "identifier",
+                "type_identifier",
+                "nested_identifier",
+                "nested_type_identifier",
+            ):
+                t = self.get_text(n)
+                if t and t not in names:
+                    names.append(t)
+                return
+            if n.type == "generic_type":
+                head = n.child_by_field_name("name") or (
+                    n.children[0] if n.children else None
+                )
+                if head:
+                    walk(head)
+                return
+            for c in n.children:
+                walk(c)
+
+        walk(node)
+        return names
 
     def visit_class_declaration(self, node: tree_sitter.Node) -> None:
         self._visit_class_or_interface(node, "class_declaration")
@@ -51,18 +83,46 @@ class JavaScriptVisitor(VisitorMixin):
                 docstring=self.parser._get_docstring(node, self.source),
             )
 
-            # Inheritance
+            # Inheritance / interface implementation
             for child in node.children:
-                if child.type in ("class_heritage", "interface_heritage"):
+                if child.type == "extends_type_clause":
+                    for parent_name in self._extract_heritage_names(child):
+                        self.emit_relation(class_id, parent_name, "inherits")
+                elif child.type == "class_heritage":
+                    has_clause = False
                     for sub in child.children:
-                        if sub.type in ("identifier", "nested_identifier"):
-                            parent_class_name = self.get_text(sub)
-                            self.emit_relation(class_id, parent_class_name, "inherits")
+                        if sub.type == "extends_clause":
+                            has_clause = True
+                            for parent_name in self._extract_heritage_names(sub):
+                                self.emit_relation(class_id, parent_name, "inherits")
+                        elif sub.type == "implements_clause":
+                            has_clause = True
+                            for iface_name in self._extract_heritage_names(sub):
+                                self.emit_relation(class_id, iface_name, "implements")
+                    if not has_clause:
+                        for parent_name in self._extract_heritage_names(child):
+                            self.emit_relation(class_id, parent_name, "inherits")
 
             with self.scope.push(class_id, sym_type):
                 self.generic_visit(node)
         else:
             self.generic_visit(node)
+
+    def visit_public_field_definition(self, node: tree_sitter.Node) -> None:
+        if self.scope.current_type in ("class", "interface"):
+            enclosing = self.get_current_parent_id()
+            name_node = node.child_by_field_name("name")
+            type_ann = next(
+                (c for c in node.children if c.type == "type_annotation"), None
+            )
+            if name_node and type_ann:
+                fname = self.get_text(name_node)
+                tnames = self._extract_heritage_names(type_ann)
+                if fname and tnames:
+                    owner = self._nodes_by_id.get(enclosing)
+                    if owner is not None:
+                        owner.local_bindings[fname] = tnames[0]
+        self.generic_visit(node)
 
     def visit_function_declaration(self, node: tree_sitter.Node) -> None:
         self._visit_function_or_method(node)
@@ -84,7 +144,7 @@ class JavaScriptVisitor(VisitorMixin):
                 func_id = f"{self.rel_path}::{func_name}"
                 sym_type = "function"
 
-            local_bindings = {}
+            local_bindings: dict[str, str] = {}
 
             def extract_type_from_ts_node(ts_node):
                 if (
@@ -246,7 +306,7 @@ class JavaScriptParser(BaseParser):
         docstring = ""
         prev = node.prev_sibling
         comments = []
-        while prev and prev.type in ("comment", "line_comment", "block_comment"):
+        while prev and prev.type == "comment":
             comment_text = source[prev.start_byte : prev.end_byte].decode(
                 "utf-8", errors="replace"
             )

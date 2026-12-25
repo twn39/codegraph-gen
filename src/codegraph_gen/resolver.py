@@ -448,9 +448,10 @@ class TypeResolver:
             for edge in ext.edges:
                 if edge.relation not in ("inherits", "implements"):
                     continue
-                if edge.source not in self.node_ids:
+                src_id = self._resolve_source_class_id(edge.source)
+                if not src_id:
                     continue
-                src_file = self.G.nodes[edge.source].get("source_file", "")
+                src_file = self.G.nodes[src_id].get("source_file", "")
                 scope = self.scopes.get(src_file)
                 if scope is None:
                     continue
@@ -466,13 +467,36 @@ class TypeResolver:
                     strategy=strategy,
                     class_like_symbols=self.class_like_symbols,
                 )
-                if parent_id and parent_id != edge.source:
-                    plist = raw_parents.setdefault(edge.source, [])
+                if parent_id and parent_id != src_id:
+                    plist = raw_parents.setdefault(src_id, [])
                     if parent_id not in plist:
                         plist.append(parent_id)
 
         self.class_ancestors = _compute_class_ancestors(
             {cid: tuple(parents) for cid, parents in raw_parents.items()}
+        )
+
+    def _resolve_source_class_id(self, src: str) -> str | None:
+        """Resolve an edge source ID, normalizing cross-file extension/impl owners to primary types."""
+        if src in self.node_ids:
+            return src
+        if "::" not in src:
+            return None
+        src_file, short_type = src.split("::", 1)
+        scope = self.scopes.get(src_file)
+        if scope is None:
+            return None
+        strategy = self.file_strategies.get(
+            src_file, get_strategy_for_file(src_file)
+        )
+        return _lookup_class_id(
+            short_type,
+            source_file=src_file,
+            scope=scope,
+            node_ids=self.node_ids_frozen,
+            graph_nodes=self.G.nodes,
+            strategy=strategy,
+            class_like_symbols=self.class_like_symbols,
         )
 
     def resolve_import_to_file_node(self, source_file: str, target: str) -> str | None:
@@ -641,6 +665,19 @@ class TypeResolver:
                 if src == tgt:
                     continue
                 if src not in self.node_ids:
+                    if rel in ("inherits", "implements"):
+                        normalized_src = self._resolve_source_class_id(src)
+                        if not normalized_src or normalized_src == tgt:
+                            continue
+                        src = normalized_src
+                    else:
+                        continue
+
+                # Speculative non-call member references: connect if internal, stay silent if external
+                if rel == "references":
+                    resolved_tgt = self.resolve_symbol(src, tgt)
+                    if resolved_tgt and resolved_tgt in self.node_ids and resolved_tgt != src:
+                        self.G.add_edge(src, resolved_tgt, relation="calls")
                     continue
 
                 # contains targets are usually already absolute IDs; still track quality
@@ -656,7 +693,24 @@ class TypeResolver:
                         src_file, get_strategy_for_file(src_file)
                     )
                     resolved_tgt = self.resolve_import_to_file_node(src_file, tgt)
-                elif rel in ("inherits", "implements", "calls"):
+                elif rel in ("inherits", "implements"):
+                    strategy = self.file_strategies.get(
+                        src_file, get_strategy_for_file(src_file)
+                    )
+                    scope = self.scopes.get(src_file)
+                    if scope is not None:
+                        resolved_tgt = _lookup_class_id(
+                            tgt,
+                            source_file=src_file,
+                            scope=scope,
+                            node_ids=self.node_ids_frozen,
+                            graph_nodes=self.G.nodes,
+                            strategy=strategy,
+                            class_like_symbols=self.class_like_symbols_proxy,
+                        )
+                    if not resolved_tgt:
+                        resolved_tgt = self.resolve_symbol(src, tgt)
+                elif rel == "calls":
                     strategy = self.file_strategies.get(
                         src_file, get_strategy_for_file(src_file)
                     )
