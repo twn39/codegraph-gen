@@ -277,5 +277,3 @@ pub const State = struct {
     assert "modern.zig::Empty" in ids
     assert "modern.zig::State" in ids
     assert "modern.zig::State.ptr" in ids
-
-

@@ -43,19 +43,29 @@ class RustVisitor(VisitorMixin):
         return attrs
 
     def _has_cfg_test_attr(self, node: tree_sitter.Node) -> bool:
-        return any("cfg(test)" in a.replace(" ", "") for a in self._preceding_attr_texts(node))
+        return any(
+            "cfg(test)" in a.replace(" ", "") for a in self._preceding_attr_texts(node)
+        )
 
     def _has_test_attr(self, node: tree_sitter.Node) -> bool:
         for raw in self._preceding_attr_texts(node):
             compact = raw.replace(" ", "")
-            if compact == "#[test]" or compact.endswith("::test]") or "::test(" in compact:
+            if (
+                compact == "#[test]"
+                or compact.endswith("::test]")
+                or "::test(" in compact
+            ):
                 return True
         return False
 
     def _detect_ffi_target(self, node: tree_sitter.Node) -> str:
         for raw in self._preceding_attr_texts(node):
             compact = raw.replace(" ", "")
-            if "pyfunction" in compact or "pymethods" in compact or "pyclass" in compact:
+            if (
+                "pyfunction" in compact
+                or "pymethods" in compact
+                or "pyclass" in compact
+            ):
                 return "python"
             if "wasm_bindgen" in compact or "#[napi" in compact:
                 return "js_ts"
