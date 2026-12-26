@@ -5,6 +5,6 @@ from importlib.metadata import PackageNotFoundError, version
 try:
     __version__ = version("codegraph-gen")
 except PackageNotFoundError:
-    __version__ = "1.8.2"
+    __version__ = "1.8.3"
 
 __all__ = ["__version__"]
