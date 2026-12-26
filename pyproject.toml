@@ -92,7 +92,4 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.uv.sources]
-codegraph-tree-sitter-zig = { path = "../tree-sitter-zig" }
-
 
