@@ -71,6 +71,8 @@ class VisitorMixin:
         docstring: str = "",
         local_bindings: dict[str, str] | None = None,
         contains: bool = True,
+        is_test: bool = False,
+        ffi_target: str = "",
     ) -> str:
         """Create a symbol node (+ optional contains edge) and return its id."""
         parent = parent_id if parent_id is not None else self.get_current_parent_id()
@@ -87,6 +89,8 @@ class VisitorMixin:
                 signature=signature,
                 docstring=docstring,
                 local_bindings=local_bindings or {},
+                is_test=is_test,
+                ffi_target=ffi_target,
             )
         )
         if contains and parent:

@@ -26,7 +26,12 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from codegraph_gen.paths_util import is_test_path
 from codegraph_gen.resolver_context import STOP, ResolutionContext, _StopResolution
+from codegraph_gen.resolver_strategy import (
+    are_languages_compatible,
+    get_language_family,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -225,9 +230,9 @@ def _lookup_class_id(
     caller_dir = Path(source_file).parent
     for cand in candidates:
         if class_like_symbols is not None and cand in class_like_symbols:
-            matched_nids = class_like_symbols[cand]
+            raw_nids = class_like_symbols[cand]
         else:
-            matched_nids = [
+            raw_nids = [
                 nid
                 for nid in node_ids
                 if nid in graph_nodes
@@ -235,6 +240,18 @@ def _lookup_class_id(
                 in ("class", "struct", "interface", "enum")
                 and graph_nodes[nid].get("label") == cand
             ]
+
+        same_lang_nids = [
+            nid
+            for nid in raw_nids
+            if nid in graph_nodes
+            and are_languages_compatible(
+                source_file, graph_nodes[nid].get("source_file", "")
+            )
+        ]
+        matched_nids = same_lang_nids or [
+            nid for nid in raw_nids if nid in graph_nodes
+        ]
 
         if strategy.has_package_sibling_scope():
             for nid in matched_nids:
@@ -796,13 +813,37 @@ def resolve_global_fallback(ctx: ResolutionContext) -> str | _StopResolution | N
     ):
         return None
 
+    caller_is_test = bool(
+        is_test_path(source_file)
+        or (ctx.caller_id in graph_nodes and graph_nodes[ctx.caller_id].get("is_test"))
+    )
+
+    caller_family = get_language_family(source_file)
+
+    def _is_compatible_candidate(cand_id: str) -> bool:
+        data = graph_nodes.get(cand_id)
+        if not data:
+            return False
+        cand_file = data.get("source_file", "")
+        if not are_languages_compatible(source_file, cand_file):
+            ffi_target = data.get("ffi_target", "")
+            if not (ffi_target and ffi_target == caller_family):
+                return False
+        if not caller_is_test and (data.get("is_test") or is_test_path(cand_file)):
+            return False
+        return True
+
     # Static member / metatype access on a workspace type (e.g. ImageAdjustments.default)
     if (
         len(parts) > 1
         and ctx.class_like_symbols
         and main_symbol in ctx.class_like_symbols
     ):
-        type_cands = ctx.class_like_symbols[main_symbol]
+        type_cands = [
+            c
+            for c in ctx.class_like_symbols[main_symbol]
+            if _is_compatible_candidate(c)
+        ]
         chosen_class: str | None = None
         if len(type_cands) == 1:
             chosen_class = type_cands[0]
@@ -835,7 +876,11 @@ def resolve_global_fallback(ctx: ResolutionContext) -> str | _StopResolution | N
     if len(parts) > 1 and ctx.strategy.is_common_builtin_method(search_label):
         return None
 
-    candidates = ctx.global_symbol_map.get(search_label, [])
+    candidates = [
+        c
+        for c in ctx.global_symbol_map.get(search_label, [])
+        if _is_compatible_candidate(c)
+    ]
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1:

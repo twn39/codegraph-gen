@@ -76,6 +76,34 @@ def get_all_known_extensions() -> tuple[str, ...]:
     return tuple(sorted(_STRATEGY_REGISTRY.keys()))
 
 
+_LANGUAGE_FAMILIES: dict[str, str] = {
+    "c": "c_cpp",
+    "cpp": "c_cpp",
+    "javascript": "js_ts",
+    "typescript": "js_ts",
+}
+
+
+def get_language_family(file_path: str) -> str | None:
+    """Return canonical language family for *file_path*, or None if unrecognized."""
+    if not file_path:
+        return None
+    suffix = Path(file_path).suffix.lower()
+    strat = _STRATEGY_REGISTRY.get(suffix)
+    if strat is None:
+        return None
+    return _LANGUAGE_FAMILIES.get(strat.name, strat.name)
+
+
+def are_languages_compatible(file_a: str, file_b: str) -> bool:
+    """Return True if *file_a* and *file_b* belong to the same language family."""
+    fam_a = get_language_family(file_a)
+    fam_b = get_language_family(file_b)
+    if fam_a is None or fam_b is None:
+        return fam_a == fam_b
+    return fam_a == fam_b
+
+
 def get_code_fence_lang(ext: str) -> str:
     strat = _STRATEGY_REGISTRY.get(ext.lower())
     return strat.code_fence_lang if strat is not None else ""
@@ -99,10 +127,12 @@ __all__ = [
     "TypeScriptStrategy",
     "ZigStrategy",
     "_extract_arrow_return_type",
+    "are_languages_compatible",
     "extract_arrow_return_type",
     "get_all_known_extensions",
     "get_code_fence_lang",
     "get_language_extensions",
+    "get_language_family",
     "get_strategy_by_name",
     "get_strategy_for_file",
     "get_supported_languages",

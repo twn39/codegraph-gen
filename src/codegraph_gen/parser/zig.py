@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 import tree_sitter
-import tree_sitter_zig
+import codegraph_tree_sitter_zig
 
 from codegraph_gen.parser.base import (
     ASTParsingContext,
@@ -238,6 +238,10 @@ class ZigVisitor(VisitorMixin):
         self.generic_visit(node)
 
     def visit_function_declaration(self, node: tree_sitter.Node) -> None:
+        body_node = node.child_by_field_name("body")
+        if body_node is None:
+            return
+
         name_node = node.child_by_field_name("name")
         if name_node is None:
             self.generic_visit(node)
@@ -295,7 +299,7 @@ class ZigVisitor(VisitorMixin):
 @register_parser("zig")
 class ZigParser(BaseParser):
     def __init__(self):
-        self.language = tree_sitter.Language(tree_sitter_zig.language())
+        self.language = tree_sitter.Language(codegraph_tree_sitter_zig.language())
         self.parser = tree_sitter.Parser(self.language)
 
     def _get_docstring(self, node: tree_sitter.Node, source: bytes) -> str:

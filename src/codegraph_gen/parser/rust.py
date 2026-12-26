@@ -26,7 +26,47 @@ class RustVisitor(VisitorMixin):
         super().__init__(ctx, parser)
         self.file_node_id = ctx.rel_path
         self.current_impl_type = None
+        self._in_test_mod = False
         self._nodes_by_id: dict[str, NodeSchema] = {}
+
+    def _preceding_attr_texts(self, node: tree_sitter.Node) -> list[str]:
+        attrs: list[str] = []
+        prev = node.prev_sibling
+        while prev is not None and prev.type in (
+            "attribute_item",
+            "line_comment",
+            "block_comment",
+        ):
+            if prev.type == "attribute_item":
+                attrs.append(self.get_text(prev))
+            prev = prev.prev_sibling
+        return attrs
+
+    def _has_cfg_test_attr(self, node: tree_sitter.Node) -> bool:
+        return any("cfg(test)" in a.replace(" ", "") for a in self._preceding_attr_texts(node))
+
+    def _has_test_attr(self, node: tree_sitter.Node) -> bool:
+        for raw in self._preceding_attr_texts(node):
+            compact = raw.replace(" ", "")
+            if compact == "#[test]" or compact.endswith("::test]") or "::test(" in compact:
+                return True
+        return False
+
+    def _detect_ffi_target(self, node: tree_sitter.Node) -> str:
+        for raw in self._preceding_attr_texts(node):
+            compact = raw.replace(" ", "")
+            if "pyfunction" in compact or "pymethods" in compact or "pyclass" in compact:
+                return "python"
+            if "wasm_bindgen" in compact or "#[napi" in compact:
+                return "js_ts"
+        return ""
+
+    def visit_mod_item(self, node: tree_sitter.Node) -> None:
+        prev_in_test = self._in_test_mod
+        if self._has_cfg_test_attr(node):
+            self._in_test_mod = True
+        self.generic_visit(node)
+        self._in_test_mod = prev_in_test
 
     def add_node(self, node: NodeSchema) -> None:
         super().add_node(node)
@@ -98,6 +138,7 @@ class RustVisitor(VisitorMixin):
                 signature=self.parser._get_signature(node, self.source),
                 docstring=self.parser._get_docstring(node, self.source),
                 local_bindings=field_bindings,
+                is_test=self._in_test_mod,
             )
         self.generic_visit(node)
 
@@ -226,6 +267,8 @@ class RustVisitor(VisitorMixin):
                 signature=self.parser._get_signature(node, self.source),
                 docstring=self.parser._get_docstring(node, self.source),
                 local_bindings=local_bindings,
+                is_test=self._in_test_mod or self._has_test_attr(node),
+                ffi_target=self._detect_ffi_target(node),
             )
         self.generic_visit(node)
 

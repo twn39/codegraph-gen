@@ -21,6 +21,7 @@ _TEST_FILE_SUFFIXES = (
     "_test.py",
     "_test.go",
     "_test.rs",
+    "_test.zig",
     "_test.swift",
     "_test.kt",
     "_test.ts",
@@ -47,6 +48,8 @@ def is_test_path(path: str) -> bool:
         return True
     name = Path(normalized).name
     lower = name.lower()
+    if Path(normalized).stem.lower() in ("test", "tests"):
+        return True
     if lower.startswith(("test_", "test-")):
         return True
     return any(

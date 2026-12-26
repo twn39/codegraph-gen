@@ -322,3 +322,53 @@ func (s *Server) Start() {}
     ]
     assert contains
     assert "Server" in contains[0].source
+
+
+def test_single_file_component_names_preserve_extension_and_rust_inline_tests(
+    tmp_path: Path,
+):
+    from codegraph_gen.paths_util import is_test_path
+
+    assert is_test_path("bindings/zig/test.zig")
+    assert is_test_path("src/foo_test.zig")
+
+    lib_rs = tmp_path / "bindings" / "rust" / "lib.rs"
+    lib_rs.parent.mkdir(parents=True)
+    lib_rs.write_text(
+        """
+pub const LANGUAGE: usize = 1;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_can_load_grammar() {}
+}
+""",
+        encoding="utf-8",
+    )
+    res_rs = get_parser("rust").parse_file(lib_rs, tmp_path)
+    test_fn = next(n for n in res_rs.nodes if n.label == "test_can_load_grammar")
+    assert test_fn.is_test is True
+
+    idx_js = tmp_path / "bindings" / "node" / "index.js"
+    idx_dts = tmp_path / "bindings" / "node" / "index.d.ts"
+    idx_js.parent.mkdir(parents=True)
+    idx_js.write_text("module.exports = {};\n", encoding="utf-8")
+    idx_dts.write_text("export type Lang = unknown;\n", encoding="utf-8")
+
+    G = build_graph(
+        [
+            res_rs,
+            get_parser("javascript").parse_file(idx_js, tmp_path),
+            get_parser("typescript").parse_file(idx_dts, tmp_path),
+        ],
+        tmp_path,
+    )
+    _, _, names = detect_components(G, naming_mode="hybrid")
+    vals = set(names.values())
+    assert "bindings/node (index.js)" in vals
+    assert "bindings/node (index.d.ts)" in vals
+    assert "bindings/rust (lib.rs)" in vals
+    assert all("test_can_load_grammar" not in v for v in vals)
+    assert all("#" not in v for v in vals)
+

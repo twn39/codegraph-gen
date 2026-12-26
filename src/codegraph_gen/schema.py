@@ -15,6 +15,8 @@ class NodeSchema(BaseModel):
     local_bindings: dict[
         str, str
     ] = {}  # Maps local variable/parameter name to its type name
+    is_test: bool = False  # True for inline test symbols (e.g. Rust #[test])
+    ffi_target: str = ""  # Optional explicit FFI export language family (e.g. "python")
 
 
 class EdgeSchema(BaseModel):

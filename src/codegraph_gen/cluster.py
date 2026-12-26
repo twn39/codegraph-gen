@@ -54,6 +54,8 @@ def _disambiguator_for_component(
 
 def _node_is_test(G: nx.DiGraph, nid: str) -> bool:
     data = G.nodes[nid]
+    if data.get("is_test"):
+        return True
     sf = data.get("source_file") or ""
     if is_test_path(sf):
         return True
@@ -209,9 +211,24 @@ def detect_components(
         cohesion_scores[idx] = round(nx.density(subgraph), 2)
 
         central = _prefer_production_central(G, members)
-        node_label = G.nodes[central].get("label", central)
-        clean_name = str(node_label).replace("()", "").split(".")[0]
+        central_data = G.nodes[central]
+        node_label = central_data.get("label", central)
+        if central_data.get("type") == "file":
+            clean_name = str(node_label)
+        else:
+            clean_name = str(node_label).replace("()", "").split(".")[0]
         common_dir = _package_hint(G, members)
+        if not common_dir:
+            prod_files = {
+                G.nodes[m].get("source_file") or (m if G.nodes[m].get("type") == "file" else "")
+                for m in members
+                if not _node_is_test(G, m)
+            }
+            prod_files.discard("")
+            if len(prod_files) == 1:
+                only_file = os.path.basename(next(iter(prod_files)))
+                if only_file and only_file != clean_name:
+                    common_dir = only_file
         raw_components.append((idx, clean_name, common_dir))
 
     # Assign test nodes to best-matching production component

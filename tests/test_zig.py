@@ -183,3 +183,99 @@ def test_zig_strategy():
     )
     assert strat_by_name.extract_return_type("pub fn main() !void") is None
     assert strat_by_name.extract_return_type("fn add(a: u32, b: u32) u32") is None
+
+
+def test_zig_extern_fn_not_emitted_and_no_cross_language_miswire(tmp_path: Path):
+    from codegraph_gen.parser.cpp import CppParser
+
+    root_zig = tmp_path / "bindings" / "zig" / "root.zig"
+    root_zig.parent.mkdir(parents=True)
+    root_zig.write_text(
+        """
+extern fn tree_sitter_zig() callconv(.c) *const anyopaque;
+
+pub fn language() *const anyopaque {
+    return tree_sitter_zig();
+}
+""",
+        encoding="utf-8",
+    )
+
+    binding_cc = tmp_path / "bindings" / "node" / "binding.cc"
+    binding_cc.parent.mkdir(parents=True)
+    binding_cc.write_text(
+        """
+extern "C" void *tree_sitter_zig();
+void Init() {
+    tree_sitter_zig();
+}
+""",
+        encoding="utf-8",
+    )
+
+    res_zig = ZigParser().parse_file(root_zig, tmp_path)
+    res_cc = CppParser().parse_file(binding_cc, tmp_path)
+
+    zig_ids = {n.id for n in res_zig.nodes}
+    assert "bindings/zig/root.zig::language" in zig_ids
+    assert "bindings/zig/root.zig::tree_sitter_zig" not in zig_ids
+
+    G = build_graph([res_zig, res_cc], tmp_path)
+    assert not G.has_edge("bindings/node/binding.cc::Init", "bindings/zig/root.zig")
+    assert not any(
+        u.startswith("bindings/node/binding.cc") and v.startswith("bindings/zig/")
+        for u, v in G.edges()
+    )
+
+
+def test_cross_language_global_fallback_blocked_without_ffi_export(tmp_path: Path):
+    from codegraph_gen.parser.python import PythonParser
+    from codegraph_gen.parser.swift import SwiftParser
+
+    swift_file = tmp_path / "util.swift"
+    swift_file.write_text("func custom_helper() {}\n", encoding="utf-8")
+
+    py_file = tmp_path / "app.py"
+    py_file.write_text("def run():\n    custom_helper()\n", encoding="utf-8")
+
+    G = build_graph(
+        [
+            SwiftParser().parse_file(swift_file, tmp_path),
+            PythonParser().parse_file(py_file, tmp_path),
+        ],
+        tmp_path,
+    )
+    assert not G.has_edge("app.py::run", "util.swift::custom_helper")
+
+
+def test_zig_modern_syntax_parses_cleanly(tmp_path: Path):
+    modern_zig = tmp_path / "modern.zig"
+    modern_zig.write_text(
+        """
+pub const Empty = struct {};
+
+pub const State = struct {
+    err: error{OutOfMemory},
+    async: bool,
+
+    pub fn ptr(self: *const State) *if (true) u32 else u64 {
+        _ = self;
+        asm volatile ("nop" ::: .{ .memory = true });
+        unreachable;
+    }
+};
+""",
+        encoding="utf-8",
+    )
+
+    parser = ZigParser()
+    tree = parser.parser.parse(modern_zig.read_bytes())
+    assert not tree.root_node.has_error
+
+    result = parser.parse_file(modern_zig, tmp_path)
+    ids = {n.id for n in result.nodes}
+    assert "modern.zig::Empty" in ids
+    assert "modern.zig::State" in ids
+    assert "modern.zig::State.ptr" in ids
+
+
