@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import networkx as nx
+import numpy as np
 
 from codegraph_gen.builder import build_graph
 from codegraph_gen.cluster import detect_components
 from codegraph_gen.incremental import PIPELINE_SNAPSHOT_NAME, load_cache_entries
-from codegraph_gen.paths_util import is_test_path
+from codegraph_gen.paths_util import is_test_node
 
 
 def _load_graph_for_visualization(
@@ -39,6 +40,7 @@ def _load_graph_for_visualization(
                 line_end=node.get("line_end", "?"),
                 signature=node.get("signature", ""),
                 docstring=node.get("docstring", ""),
+                is_test=bool(node.get("is_test", False)),
             )
         for edge in payload.get("edges", []):
             G.add_edge(
@@ -129,21 +131,21 @@ def _relax_overlaps(
     radii: dict[str, float],
     iterations: int = 32,
     padding: float = 0.018,
+    radii_y: dict[str, float] | None = None,
+    padding_y: float | None = None,
 ) -> dict[str, tuple[float, float]]:
-    """Gently separate overlapping nodes while preserving global cluster topology."""
+    """Separate overlapping nodes (circle or anisotropic AABB) while preserving topology."""
     nodes = sorted(coords.keys())
     n = len(nodes)
     if n <= 1 or n > 1200:
         return coords
 
-    try:
-        import numpy as np
+    pos = np.array([coords[nid] for nid in nodes], dtype=np.float64)
+    rx = np.array([radii.get(nid, 0.02) for nid in nodes], dtype=np.float64)
 
-        pos = np.array([coords[nid] for nid in nodes], dtype=np.float64)
-        rad = np.array([radii.get(nid, 0.02) for nid in nodes], dtype=np.float64)
-        min_dist = rad[:, None] + rad[None, :] + padding
+    if radii_y is None:
+        min_dist = rx[:, None] + rx[None, :] + padding
         np.fill_diagonal(min_dist, 0.0)
-
         for _ in range(iterations):
             delta = pos[:, None, :] - pos[None, :, :]
             dist = np.linalg.norm(delta, axis=2)
@@ -152,40 +154,37 @@ def _relax_overlaps(
                 break
             safe_dist = np.where(dist < 1e-5, 1e-5, dist)
             overlap = np.where(mask, (min_dist - dist) * 0.35 / safe_dist, 0.0)
-            shift = np.einsum("ijk,ij->ik", delta, overlap)
-            pos += shift
+            pos += np.einsum("ijk,ij->ik", delta, overlap)
+    else:
+        ry = np.array([radii_y.get(nid, 0.02) for nid in nodes], dtype=np.float64)
+        pad_y = padding if padding_y is None else padding_y
+        min_x = rx[:, None] + rx[None, :] + padding
+        min_y = ry[:, None] + ry[None, :] + pad_y
+        np.fill_diagonal(min_x, 0.0)
+        np.fill_diagonal(min_y, 0.0)
 
-        return {
-            nid: (float(pos[i, 0]), float(pos[i, 1])) for i, nid in enumerate(nodes)
-        }
-    except ImportError:
-        out = {nid: list(coords[nid]) for nid in nodes}
-        for _ in range(min(iterations, 16)):
-            moved = False
-            for i in range(n):
-                ni = nodes[i]
-                ri = radii.get(ni, 0.02)
-                xi, yi = out[ni]
-                for j in range(i + 1, n):
-                    nj = nodes[j]
-                    rj = radii.get(nj, 0.02)
-                    dx = xi - out[nj][0]
-                    dy = yi - out[nj][1]
-                    d = math.hypot(dx, dy)
-                    target = ri + rj + padding
-                    if d < target:
-                        moved = True
-                        if d < 1e-5:
-                            dx, dy, d = 1e-3, 0.0, 1e-3
-                        push = (target - d) * 0.35 / d
-                        out[ni][0] += dx * push
-                        out[ni][1] += dy * push
-                        out[nj][0] -= dx * push
-                        out[nj][1] -= dy * push
-                        xi, yi = out[ni]
-            if not moved:
+        for _ in range(iterations):
+            dx = pos[:, None, 0] - pos[None, :, 0]
+            dy = pos[:, None, 1] - pos[None, :, 1]
+            ox = min_x - np.abs(dx)
+            oy = min_y - np.abs(dy)
+            mask = (ox > 0.0) & (oy > 0.0)
+            np.fill_diagonal(mask, False)
+            if not np.any(mask):
                 break
-        return {nid: (out[nid][0], out[nid][1]) for nid in nodes}
+            # Push along minimum-penetration axis (normalized by box aspect) to keep clusters compact
+            push_x = mask & (
+                (ox / np.maximum(min_x, 1e-5)) < (oy / np.maximum(min_y, 1e-5))
+            )
+            push_y = mask & ~push_x
+            sign_x = np.where(dx >= 0.0, 1.0, -1.0)
+            sign_y = np.where(dy >= 0.0, 1.0, -1.0)
+            shift_x = np.where(push_x, sign_x * ox * 0.32, 0.0).sum(axis=1)
+            shift_y = np.where(push_y, sign_y * oy * 0.32, 0.0).sum(axis=1)
+            pos[:, 0] += shift_x
+            pos[:, 1] += shift_y
+
+    return {nid: (float(pos[i, 0]), float(pos[i, 1])) for i, nid in enumerate(nodes)}
 
 
 def _normalize_coords(
@@ -208,6 +207,7 @@ def _layout_connected_subgraph(
     node_to_component: dict[str, str] | None = None,
     *,
     relax_padding: float = 0.016,
+    label_lengths: dict[str, int] | None = None,
 ) -> dict[str, tuple[float, float]]:
     """Compute a normalized [-1, 1] 2D layout for a single connected component."""
     nodes = sorted(H.nodes())
@@ -219,107 +219,118 @@ def _layout_connected_subgraph(
     if n == 2:
         return {nodes[0]: (-0.45, 0.0), nodes[1]: (0.45, 0.0)}
 
+    if n > 2500:
+        raw = nx.circular_layout(H)
+        return {nid: (float(raw[nid][0]), float(raw[nid][1])) for nid in nodes}
+
     iterations = 90 if n <= 1000 else 45
     k = 1.85 / math.sqrt(n)
     init_pos = _seed_component_positions(nodes, node_to_component)
 
-    try:
-        raw = nx.spring_layout(
-            H, pos=init_pos, k=k, iterations=iterations, seed=42, weight="weight"
-        )
-        coords = {nid: (float(raw[nid][0]), float(raw[nid][1])) for nid in nodes}
-    except ImportError:
-        if n > 2500:
-            raw = nx.circular_layout(H)
-            return {nid: (float(raw[nid][0]), float(raw[nid][1])) for nid in nodes}
-        import numpy as np
-
-        idx = {nid: i for i, nid in enumerate(nodes)}
-        pos = np.array([init_pos[nid] for nid in nodes], dtype=np.float64)
-        edge_list = [
-            (idx[u], idx[v], float(H[u][v].get("weight", 1.0)))
-            for u, v in H.edges()
-            if u != v
-        ]
-        # Attenuate inter-component attraction so logical clusters stay cleanly separated
+    idx = {nid: i for i, nid in enumerate(nodes)}
+    pos = np.array([init_pos[nid] for nid in nodes], dtype=np.float64)
+    edge_list: list[tuple[int, int, float]] = []
+    for u, v, d in H.edges(data=True):
+        if u == v:
+            continue
+        w = float(d.get("weight", 1.0))
         if node_to_component:
-            weighted_edges = []
-            for u_i, v_i, w in edge_list:
-                same_comp = node_to_component.get(nodes[u_i]) == node_to_component.get(
-                    nodes[v_i]
-                )
-                weighted_edges.append((u_i, v_i, w * (1.15 if same_comp else 0.35)))
-            edge_list = weighted_edges
+            same_comp = node_to_component.get(u) == node_to_component.get(v)
+            w *= 1.25 if same_comp else 0.28
+        edge_list.append((idx[u], idx[v], w))
 
-        edges = (
-            np.array([(u, v) for u, v, _ in edge_list], dtype=np.int64)
-            if edge_list
-            else np.empty((0, 2), dtype=np.int64)
-        )
-        weights = (
-            np.array([w for _, _, w in edge_list], dtype=np.float64)
-            if edge_list
-            else np.empty((0,), dtype=np.float64)
-        )
-        deg = np.array([max(1, H.degree(nid)) for nid in nodes], dtype=np.float64)
-        # ForceAtlas2-inspired hub dissuasion: lightly attenuate pull on high-degree hubs
-        hub_factor = 1.0 / np.sqrt(deg)
+    edges = (
+        np.array([(u, v) for u, v, _ in edge_list], dtype=np.int64)
+        if edge_list
+        else np.empty((0, 2), dtype=np.int64)
+    )
+    weights = (
+        np.array([w for _, _, w in edge_list], dtype=np.float64)
+        if edge_list
+        else np.empty((0,), dtype=np.float64)
+    )
+    deg = np.array([max(1, H.degree(nid)) for nid in nodes], dtype=np.float64)
+    hub_factor = 1.0 / np.sqrt(deg)
 
-        t = 0.14
-        dt = t / float(iterations + 1)
-        for _ in range(iterations):
-            delta = pos[:, None, :] - pos[None, :, :]
-            dist = np.linalg.norm(delta, axis=2)
-            np.clip(dist, 0.015, None, out=dist)
-            disp = np.einsum("ijk,ij->ik", delta, (k * k) / (dist * dist))
-            if len(edges) > 0:
-                u_idx = edges[:, 0]
-                v_idx = edges[:, 1]
-                e_delta = pos[u_idx] - pos[v_idx]
-                e_dist = np.linalg.norm(e_delta, axis=1)
-                np.clip(e_dist, 0.015, None, out=e_dist)
-                attract_mag = (e_dist / k) * weights
-                np.add.at(
-                    disp, u_idx, -e_delta * (attract_mag * hub_factor[u_idx])[:, None]
-                )
-                np.add.at(
-                    disp, v_idx, e_delta * (attract_mag * hub_factor[v_idx])[:, None]
-                )
-            length = np.linalg.norm(disp, axis=1)
-            np.clip(length, 0.01, None, out=length)
-            pos += disp * (np.minimum(length, t) / length)[:, None]
-            t -= dt
-        coords = {
-            nid: (float(pos[i, 0]), float(pos[i, 1])) for i, nid in enumerate(nodes)
+    t = 0.14
+    dt = t / float(iterations + 1)
+    for _ in range(iterations):
+        delta = pos[:, None, :] - pos[None, :, :]
+        dist = np.linalg.norm(delta, axis=2)
+        np.clip(dist, 0.015, None, out=dist)
+        disp = np.einsum("ijk,ij->ik", delta, (k * k) / (dist * dist))
+        if len(edges) > 0:
+            u_idx = edges[:, 0]
+            v_idx = edges[:, 1]
+            e_delta = pos[u_idx] - pos[v_idx]
+            e_dist = np.linalg.norm(e_delta, axis=1)
+            np.clip(e_dist, 0.015, None, out=e_dist)
+            attract_mag = (e_dist / k) * weights
+            np.add.at(
+                disp, u_idx, -e_delta * (attract_mag * hub_factor[u_idx])[:, None]
+            )
+            np.add.at(disp, v_idx, e_delta * (attract_mag * hub_factor[v_idx])[:, None])
+        length = np.linalg.norm(disp, axis=1)
+        np.clip(length, 0.01, None, out=length)
+        pos += disp * (np.minimum(length, t) / length)[:, None]
+        t -= dt
+
+    coords = {nid: (float(pos[i, 0]), float(pos[i, 1])) for i, nid in enumerate(nodes)}
+    coords = _normalize_coords(coords)
+
+    # Apply overlap relaxation (anisotropic label boxes when label_lengths are provided)
+    if label_lengths and n <= 160:
+        char_w = 0.0092 if n <= 40 else 0.0082
+        base_ry = 0.105 if n <= 40 else 0.072
+        rx_map = {
+            nid: max(
+                base_ry * 0.9,
+                min(0.28, 0.045 + min(label_lengths.get(nid, 8), 28) * char_w),
+            )
+            for nid in nodes
         }
+        ry_map = {
+            nid: base_ry * (1.0 + min(math.log1p(H.degree(nid)) * 0.10, 0.30))
+            for nid in nodes
+        }
+        coords = _relax_overlaps(
+            coords,
+            rx_map,
+            iterations=72,
+            padding=0.032,
+            radii_y=ry_map,
+            padding_y=0.028,
+        )
+    else:
+        if n <= 40:
+            base_r = 0.11
+            eff_pad = max(relax_padding, 0.085)
+            iters = 48
+        elif n <= 120:
+            base_r = 0.055
+            eff_pad = max(relax_padding, 0.032)
+            iters = 36
+        else:
+            base_r = 0.018
+            eff_pad = relax_padding
+            iters = 18
+        radii = {
+            nid: base_r * (1.0 + min(math.log1p(H.degree(nid)) * 0.25, 0.9))
+            for nid in nodes
+        }
+        coords = _relax_overlaps(coords, radii, iterations=iters, padding=eff_pad)
 
     coords = _normalize_coords(coords)
-    # Apply gentle collision avoidance so hubs and siblings stay crisp and clickable
-    if n <= 40:
-        base_r = 0.11
-        eff_pad = max(relax_padding, 0.085)
-        iters = 48
-    elif n <= 120:
-        base_r = 0.055
-        eff_pad = max(relax_padding, 0.032)
-        iters = 36
-    else:
-        base_r = 0.018
-        eff_pad = relax_padding
-        iters = 18
-    radii = {
-        nid: base_r * (1.0 + min(math.log1p(H.degree(nid)) * 0.25, 0.9))
-        for nid in nodes
-    }
-    coords = _relax_overlaps(coords, radii, iterations=iters, padding=eff_pad)
-    coords = _normalize_coords(coords)
-    # Gently match widescreen canvas aspect ratio (~1.35:1)
-    return {nid: (x * 1.32, y) for nid, (x, y) in coords.items()}
+    # Match widescreen canvas aspect ratio; wider when horizontal text labels are active
+    aspect = 1.44 if label_lengths else 1.32
+    return {nid: (x * aspect, y) for nid, (x, y) in coords.items()}
 
 
 def _compute_layout(
     G: nx.DiGraph,
     node_to_component: dict[str, str] | None = None,
+    *,
+    label_lengths: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Compute 2D layout per connected component so isolates never collapse the main graph."""
     n = G.number_of_nodes()
@@ -343,13 +354,21 @@ def _compute_layout(
     )
 
     if len(components) == 1:
-        return _layout_connected_subgraph(U, node_to_component)
+        return _layout_connected_subgraph(
+            U, node_to_component, label_lengths=label_lengths
+        )
 
     if len(components[0]) >= n * 0.5:
-        pos = _layout_connected_subgraph(U.subgraph(components[0]), node_to_component)
+        pos = _layout_connected_subgraph(
+            U.subgraph(components[0]),
+            node_to_component,
+            label_lengths=label_lengths,
+        )
         satellites = components[1:]
         for s_idx, comp in enumerate(satellites):
-            sub_pos = _layout_connected_subgraph(U.subgraph(comp), node_to_component)
+            sub_pos = _layout_connected_subgraph(
+                U.subgraph(comp), node_to_component, label_lengths=label_lengths
+            )
             sub_radius = min(0.10, 0.025 + 0.02 * math.sqrt(len(comp)))
             ox = -0.35 + s_idx * 0.22
             oy = -1.14
@@ -363,7 +382,9 @@ def _compute_layout(
     pos = {}
     cell_step = 2.4
     for idx, comp in enumerate(components):
-        sub_pos = _layout_connected_subgraph(U.subgraph(comp), node_to_component)
+        sub_pos = _layout_connected_subgraph(
+            U.subgraph(comp), node_to_component, label_lengths=label_lengths
+        )
         r, c = divmod(idx, cols)
         cx = (c - (cols - 1) * 0.5) * cell_step
         cy = ((rows - 1) * 0.5 - r) * cell_step
@@ -396,7 +417,7 @@ def _build_view_datasets(
         comp = node_to_component.get(nid, "Unassigned")
         components_members.setdefault(comp, []).append(nid)
         x, y = sym_pos.get(nid, (0.0, 0.0))
-        is_test = is_test_path(source_file) or is_test_path(nid)
+        is_test = is_test_node(nid, data)
         sym_nodes.append(
             {
                 "id": nid,
@@ -458,37 +479,75 @@ def _build_view_datasets(
         dominant = max(rel_counts.items(), key=lambda kv: kv[1])[0]
         file_graph.add_edge(su, sv, weight=total_w, relation=dominant)
 
-    file_pos = _compute_layout(file_graph, node_to_component=file_to_comp)
     basename_counts: dict[str, int] = {}
+    prod_file_dirs: list[tuple[str, ...]] = []
     for fid, data in file_graph.nodes(data=True):
         base = str(data.get("label", Path(fid).name))
         basename_counts[base] = basename_counts.get(base, 0) + 1
+        if not is_test_node(fid, data):
+            parts = Path(fid.replace("\\", "/")).parts
+            if len(parts) >= 2:
+                prod_file_dirs.append(parts[:-1])
 
-    def _disambiguated_file_label(fid: str, raw_label: str) -> str:
-        if basename_counts.get(raw_label, 0) <= 1:
-            return raw_label
-        parts = Path(fid).parts
-        if len(parts) >= 2:
-            return f"{parts[-2]}/{parts[-1]}"
-        return raw_label
+    common_root_parts: tuple[str, ...] = ()
+    if prod_file_dirs:
+        prefix = list(prod_file_dirs[0])
+        for p in prod_file_dirs[1:]:
+            i = 0
+            while i < len(prefix) and i < len(p) and prefix[i] == p[i]:
+                i += 1
+            prefix = prefix[:i]
+        common_root_parts = tuple(prefix)
+
+    root_group_name = common_root_parts[-1] if common_root_parts else "root"
+
+    def _file_label_and_dir_group(fid: str, raw_label: str) -> tuple[str, str]:
+        parts = Path(fid.replace("\\", "/")).parts
+        rel = (
+            parts[len(common_root_parts) :]
+            if common_root_parts
+            and parts[: len(common_root_parts)] == common_root_parts
+            else parts
+        )
+        if len(rel) >= 2:
+            return f"{rel[-2]}/{rel[-1]}", rel[0]
+        dir_grp = parts[-2] if len(parts) >= 2 else root_group_name
+        if basename_counts.get(raw_label, 0) > 1 and len(parts) >= 2:
+            return f"{parts[-2]}/{parts[-1]}", dir_grp
+        return raw_label, dir_grp
+
+    file_labels: dict[str, str] = {}
+    file_dir_groups: dict[str, str] = {}
+    for fid, data in file_graph.nodes(data=True):
+        lbl, dgrp = _file_label_and_dir_group(
+            fid, str(data.get("label", Path(fid).name))
+        )
+        file_labels[fid] = lbl
+        file_dir_groups[fid] = dgrp
+
+    file_pos = _compute_layout(
+        file_graph,
+        node_to_component=file_dir_groups,
+        label_lengths={fid: len(lbl) for fid, lbl in file_labels.items()},
+    )
 
     file_nodes: list[dict[str, Any]] = []
     for fid, data in file_graph.nodes(data=True):
         x, y = file_pos.get(fid, (0.0, 0.0))
         comp = file_to_comp.get(fid, "Unassigned")
         sym_cnt = file_symbol_counts.get(fid, 0)
-        raw_label = str(data.get("label", Path(fid).name))
         file_nodes.append(
             {
                 "id": fid,
-                "label": _disambiguated_file_label(fid, raw_label),
+                "label": file_labels[fid],
                 "type": "file",
                 "source_file": fid,
                 "lines": f"{sym_cnt} symbols · L1-L{data.get('line_end', '?')}",
                 "signature": f"{fid} ({sym_cnt} symbols)",
                 "docstring": str(data.get("docstring", "")),
                 "component": comp,
-                "isTest": is_test_path(fid),
+                "dirGroup": file_dir_groups[fid],
+                "isTest": is_test_node(fid, data),
                 "inDeg": int(file_graph.in_degree(fid)),
                 "outDeg": int(file_graph.out_degree(fid)),
                 "degree": int(file_graph.degree(fid)),
@@ -513,6 +572,7 @@ def _build_view_datasets(
         comp_graph.add_node(comp_name, size=len(members))
 
     comp_edge_weights: dict[tuple[str, str], dict[str, int]] = {}
+    comp_prod_edge_weights: dict[tuple[str, str], int] = {}
     for u, v, data in G.edges(data=True):
         cu = node_to_component.get(u, "Unassigned")
         cv = node_to_component.get(v, "Unassigned")
@@ -523,13 +583,42 @@ def _build_view_datasets(
             continue
         bucket = comp_edge_weights.setdefault((cu, cv), {})
         bucket[rel] = bucket.get(rel, 0) + 1
+        if not (is_test_node(u, G.nodes[u]) or is_test_node(v, G.nodes[v])):
+            comp_prod_edge_weights[(cu, cv)] = (
+                comp_prod_edge_weights.get((cu, cv), 0) + 1
+            )
 
+    has_any_prod_comp_edge = any(w > 0 for w in comp_prod_edge_weights.values())
     for (cu, cv), rel_counts in comp_edge_weights.items():
         total_w = sum(rel_counts.values())
+        prod_w = comp_prod_edge_weights.get((cu, cv), 0)
         dominant = max(rel_counts.items(), key=lambda kv: kv[1])[0]
-        comp_graph.add_edge(cu, cv, weight=total_w, relation=dominant)
+        # Weight layout by production edges when present so test links don't warp architecture
+        layout_w = (
+            prod_w
+            if (has_any_prod_comp_edge and prod_w > 0)
+            else (0.15 if has_any_prod_comp_edge else total_w)
+        )
+        comp_graph.add_edge(
+            cu,
+            cv,
+            weight=layout_w,
+            total_weight=total_w,
+            prod_weight=prod_w,
+            relation=dominant,
+        )
 
-    comp_pos = _compute_layout(comp_graph)
+    comp_pkg_groups = {
+        cname: cname.split(" (")[0] if " (" in cname else cname
+        for cname in comp_graph.nodes()
+    }
+    comp_pos = _compute_layout(
+        comp_graph,
+        node_to_component=comp_pkg_groups,
+        label_lengths={
+            cname: len(_short_component_label(cname)) for cname in comp_graph.nodes()
+        },
+    )
     comp_nodes: list[dict[str, Any]] = []
     for comp_name, members in sorted(
         components_members.items(), key=lambda kv: (-len(kv[1]), kv[0])
@@ -542,11 +631,7 @@ def _build_view_datasets(
                 if G.nodes[m].get("source_file")
             }
         )
-        prod_members = [
-            m
-            for m in members
-            if not is_test_path(str(G.nodes[m].get("source_file", m)))
-        ]
+        prod_members = [m for m in members if not is_test_node(m, G.nodes[m])]
         top_syms = sorted(
             (m for m in members if G.nodes[m].get("type") != "file"),
             key=lambda m: (-G.degree(m), str(G.nodes[m].get("label", m))),
@@ -568,6 +653,7 @@ def _build_view_datasets(
                 "outDeg": int(comp_graph.out_degree(comp_name)),
                 "degree": int(comp_graph.degree(comp_name)),
                 "sizeMetric": len(members),
+                "prodSizeMetric": len(prod_members) or len(members),
                 "x": round(float(x), 4),
                 "y": round(float(y), 4),
             }
@@ -577,7 +663,8 @@ def _build_view_datasets(
             "source": u,
             "target": v,
             "relation": str(data.get("relation", "calls")),
-            "weight": int(data.get("weight", 1)),
+            "weight": int(data.get("total_weight", data.get("weight", 1))),
+            "prodWeight": int(data.get("prod_weight", 0)),
         }
         for u, v, data in comp_graph.edges(data=True)
     ]
@@ -1447,13 +1534,30 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             method: '#ea580c',
         }};
 
-        // Map components to stable cluster hues by package prefix so sibling modules harmonize
+        // Map components & directories to harmonized cluster hues by package name
         const COMP_COLOR_INDEX = new Map();
         const prefixBucket = new Map();
+        const shortNameBucket = new Map();
         DATA.components.forEach((comp) => {{
             const prefix = comp.split(' (')[0] || comp;
-            if (!prefixBucket.has(prefix)) prefixBucket.set(prefix, prefixBucket.size);
+            if (!prefixBucket.has(prefix)) {{
+                const idx = prefixBucket.size;
+                prefixBucket.set(prefix, idx);
+                const tail = shortGroupName(prefix);
+                if (!shortNameBucket.has(tail)) shortNameBucket.set(tail, idx);
+            }}
             COMP_COLOR_INDEX.set(comp, prefixBucket.get(prefix));
+        }});
+        const DIR_COLOR_INDEX = new Map();
+        (DATA.views.files.nodes || []).forEach((fn) => {{
+            const dg = fn.dirGroup || '';
+            if (!dg || DIR_COLOR_INDEX.has(dg)) return;
+            if (shortNameBucket.has(dg)) {{
+                DIR_COLOR_INDEX.set(dg, shortNameBucket.get(dg));
+            }} else {{
+                const idx = prefixBucket.size + DIR_COLOR_INDEX.size;
+                DIR_COLOR_INDEX.set(dg, idx);
+            }}
         }});
 
         function escapeHtml(val) {{
@@ -1524,18 +1628,32 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
         function isDark() {{ return state.theme !== 'light'; }}
 
         function nodeColor(node) {{
+            const pal = isDark() ? CLUSTER_PALETTE_DARK : CLUSTER_PALETTE_LIGHT;
+            if (state.view === 'files') {{
+                if (state.colorMode === 'cluster' && node.dirGroup && DIR_COLOR_INDEX.has(node.dirGroup)) {{
+                    return pal[DIR_COLOR_INDEX.get(node.dirGroup) % pal.length];
+                }}
+                const cidx = COMP_COLOR_INDEX.get(node.component) ?? 0;
+                return pal[cidx % pal.length];
+            }}
             if (state.colorMode === 'type' && state.view !== 'components') {{
                 const map = isDark() ? TYPE_COLORS_DARK : TYPE_COLORS_LIGHT;
                 return map[node.type] || '#94a3b8';
             }}
-            const pal = isDark() ? CLUSTER_PALETTE_DARK : CLUSTER_PALETTE_LIGHT;
             const idx = COMP_COLOR_INDEX.get(node.component) ?? 0;
             return pal[idx % pal.length];
         }}
 
+        function activeSizeMetric(node) {{
+            if (state.view === 'components' && state.hideTests && node.prodSizeMetric != null) {{
+                return node.prodSizeMetric;
+            }}
+            return node.sizeMetric || 1;
+        }}
+
         function nodeRadius(node) {{
             if (state.view === 'components') {{
-                return 11 + Math.min(Math.sqrt(node.sizeMetric || 1) * 2.35, 17);
+                return 11 + Math.min(Math.sqrt(activeSizeMetric(node)) * 2.35, 17);
             }}
             if (state.view === 'files') {{
                 return 6.5 + Math.min(Math.sqrt(node.degree + (node.sizeMetric || 1) * 0.4) * 1.9, 13.5);
@@ -1566,7 +1684,10 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 return true;
             }});
             nodeById = new Map(viewNodes.map(n => [n.id, n]));
-            viewEdges = raw.edges.filter(e => visibleSet.has(e.source) && visibleSet.has(e.target));
+            const useProdCompEdges = state.view === 'components' && state.hideTests && raw.edges.some(e => (e.prodWeight || 0) > 0);
+            viewEdges = raw.edges
+                .filter(e => visibleSet.has(e.source) && visibleSet.has(e.target) && (!useProdCompEdges || (e.prodWeight || 0) > 0))
+                .map(e => useProdCompEdges ? Object.assign({{}}, e, {{ weight: e.prodWeight }}) : e);
 
             inAdj = new Map();
             outAdj = new Map();
@@ -1654,7 +1775,24 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 `;
                 return;
             }}
-            if (state.colorMode === 'type' && state.view !== 'components') {{
+            if (state.view === 'files') {{
+                const pal = isDark() ? CLUSTER_PALETTE_DARK : CLUSTER_PALETTE_LIGHT;
+                const activeDirs = new Set(viewNodes.map(n => n.dirGroup).filter(Boolean));
+                const groups = Array.from(DIR_COLOR_INDEX.entries())
+                    .filter(([dg]) => activeDirs.has(dg))
+                    .slice(0, 5);
+                const swatches = groups
+                    .map(([dg, idx]) => {{
+                        const col = pal[idx % pal.length];
+                        return `<span class="legend-item"><span class="swatch" style="background:${{col}}"></span>${{escapeHtml(dg)}}</span>`;
+                    }})
+                    .join('');
+                const hint = state.colorMode === 'cluster'
+                    ? 'Colored by directory · Cross-file dependencies'
+                    : 'Colored by logical component';
+                const sep = swatches ? '<span class="legend-sep">·</span>' : '';
+                el.innerHTML = `${{swatches}}${{sep}}<span class="legend-item" style="color:var(--text-muted)">${{hint}}</span>`;
+            }} else if (state.colorMode === 'type' && state.view !== 'components') {{
                 const pal = isDark() ? TYPE_COLORS_DARK : TYPE_COLORS_LIGHT;
                 el.innerHTML = `
                     <span class="legend-item"><span class="swatch" style="background:${{pal.file}}"></span>File</span>
@@ -1910,7 +2048,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                     ctx.font = (r < 16 ? '700 9.5px' : '700 10.5px') + ' -apple-system, BlinkMacSystemFont, Inter, sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
-                    ctx.fillText(String(n.sizeMetric || ''), sx, sy + 0.5);
+                    ctx.fillText(String(activeSizeMetric(n) || ''), sx, sy + 0.5);
                 }}
                 ctx.restore();
             }}
@@ -1923,8 +2061,8 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             function tryDrawLabel(text, sx, sy, font, textCol, bgCol, priority, avoidNodes, selfId) {{
                 ctx.font = font;
                 const tw = ctx.measureText(text).width;
-                const th = 16;
-                const padX = 5;
+                const th = 15;
+                const padX = 4;
                 const bx = sx - tw * 0.5 - padX;
                 const by = sy - th * 0.5;
                 const bw = tw + padX * 2;
@@ -1945,7 +2083,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                             const clampY = Math.max(by, Math.min(an.sy, by + bh));
                             const ddx = an.sx - clampX;
                             const ddy = an.sy - clampY;
-                            if (ddx * ddx + ddy * ddy < (an.r + 2) * (an.r + 2)) {{
+                            if (ddx * ddx + ddy * ddy < (an.r + 1.5) * (an.r + 1.5)) {{
                                 return false;
                             }}
                         }}
@@ -1972,6 +2110,29 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
             const labelSub = dark ? 'rgba(226, 232, 240, 0.84)' : 'rgba(15, 23, 42, 0.82)';
             const pillBg = dark ? 'rgba(9, 14, 26, 0.84)' : 'rgba(255, 255, 255, 0.90)';
 
+            function placeNodeLabel(text, sx, sy, nr, font, textCol, bgCol, avoidNodes, selfId, gap) {{
+                ctx.font = font;
+                const halfW = ctx.measureText(text).width * 0.5 + 4;
+                const diagX = nr * 0.7 + halfW * 0.85 + 3;
+                const diagY = nr * 0.7 + gap * 0.85;
+                const candidates = [
+                    [sx, sy + nr + gap],
+                    [sx, sy - nr - gap],
+                    [sx + nr + halfW + 4, sy],
+                    [sx - nr - halfW - 4, sy],
+                    [sx + diagX, sy + diagY],
+                    [sx - diagX, sy + diagY],
+                    [sx + diagX, sy - diagY],
+                    [sx - diagX, sy - diagY],
+                ];
+                for (let c = 0; c < candidates.length; c++) {{
+                    if (tryDrawLabel(text, candidates[c][0], candidates[c][1], font, textCol, bgCol, false, avoidNodes, selfId)) {{
+                        return true;
+                    }}
+                }}
+                return false;
+            }}
+
             if (hasFocus) {{
                 // Always label focused node + its connected neighbors
                 const fNode = nodeById.get(focusId);
@@ -1987,9 +2148,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                         const [nx, ny] = worldToScreen(nb.x, nb.y);
                         const nr = nodeRadius(nb);
                         const font = '500 10.5px -apple-system, Inter, sans-serif';
-                        if (!tryDrawLabel(nb.label, nx, ny + nr + 10, font, labelSub, pillBg, false)) {{
-                            tryDrawLabel(nb.label, nx, ny - nr - 10, font, labelSub, pillBg, false);
-                        }}
+                        placeNodeLabel(nb.label, nx, ny, nr, font, labelSub, pillBg, null, nb.id, 10);
                     }});
             }} else if (state.view === 'components') {{
                 const compCircles = viewNodes.map(n => {{
@@ -1998,16 +2157,20 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                 }});
                 viewNodes
                     .slice()
-                    .sort((a, b) => (b.sizeMetric || 0) - (a.sizeMetric || 0))
+                    .sort((a, b) => activeSizeMetric(b) - activeSizeMetric(a))
                     .forEach(n => {{
                         const [sx, sy] = worldToScreen(n.x, n.y);
                         const nr = nodeRadius(n);
                         const font = '500 11px -apple-system, Inter, sans-serif';
-                        if (!tryDrawLabel(n.label, sx, sy + nr + 12, font, labelText, pillBg, false, compCircles, n.id)) {{
-                            tryDrawLabel(n.label, sx, sy - nr - 12, font, labelText, pillBg, false, compCircles, n.id);
-                        }}
+                        placeNodeLabel(n.label, sx, sy, nr, font, labelText, pillBg, compCircles, n.id, 12);
                     }});
             }} else if (state.view === 'files') {{
+                const fileCircles = viewNodes
+                    .filter(n => !state.activeComponent || n.component === state.activeComponent)
+                    .map(n => {{
+                        const [nx, ny] = worldToScreen(n.x, n.y);
+                        return {{ id: n.id, sx: nx, sy: ny, r: nodeRadius(n) }};
+                    }});
                 viewNodes
                     .slice()
                     .sort((a, b) => b.degree - a.degree)
@@ -2016,9 +2179,7 @@ def _build_canvas_html(datasets: dict[str, Any]) -> str:
                         const [sx, sy] = worldToScreen(n.x, n.y);
                         const nr = nodeRadius(n);
                         const font = '500 10.5px -apple-system, Inter, sans-serif';
-                        if (!tryDrawLabel(n.label, sx, sy + nr + 10, font, labelSub, pillBg, false)) {{
-                            tryDrawLabel(n.label, sx, sy - nr - 10, font, labelSub, pillBg, false);
-                        }}
+                        placeNodeLabel(n.label, sx, sy, nr, font, labelSub, pillBg, fileCircles, n.id, 10);
                     }});
             }} else {{
                 // Symbols semantic zoom: zoomed out -> cluster names; zoomed in -> individual symbols

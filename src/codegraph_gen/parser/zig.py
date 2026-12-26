@@ -2,8 +2,8 @@ import logging
 import re
 from pathlib import Path
 
-import tree_sitter
 import codegraph_tree_sitter_zig
+import tree_sitter
 
 from codegraph_gen.parser.base import (
     ASTParsingContext,

@@ -372,3 +372,38 @@ mod tests {
     assert all("test_can_load_grammar" not in v for v in vals)
     assert all("#" not in v for v in vals)
 
+
+def test_component_naming_prefers_public_types_over_private_or_test_called_methods():
+    G = nx.DiGraph()
+    G.add_node("pkg/mod.py", label="mod.py", type="file", source_file="pkg/mod.py")
+    G.add_node(
+        "pkg/mod.py::Widget", label="Widget", type="class", source_file="pkg/mod.py"
+    )
+    G.add_node(
+        "pkg/mod.py::_helper",
+        label="_helper",
+        type="function",
+        source_file="pkg/mod.py",
+    )
+    G.add_node(
+        "pkg/mod.py::Widget.parse",
+        label="parse",
+        type="method",
+        source_file="pkg/mod.py",
+    )
+    G.add_edge("pkg/mod.py", "pkg/mod.py::Widget", relation="contains")
+    G.add_edge("pkg/mod.py", "pkg/mod.py::_helper", relation="contains")
+    G.add_edge("pkg/mod.py::Widget", "pkg/mod.py::Widget.parse", relation="contains")
+    G.add_edge("pkg/mod.py::Widget.parse", "pkg/mod.py::_helper", relation="calls")
+
+    # Many tests call Widget.parse and _helper, inflating their total degree
+    for i in range(6):
+        tid = f"tests/test_mod.py::test_{i}"
+        G.add_node(
+            tid, label=f"test_{i}", type="function", source_file="tests/test_mod.py"
+        )
+        G.add_edge(tid, "pkg/mod.py::Widget.parse", relation="calls")
+        G.add_edge(tid, "pkg/mod.py::_helper", relation="calls")
+
+    _, _, names = detect_components(G, naming_mode="hybrid")
+    assert "pkg (Widget)" in names.values()

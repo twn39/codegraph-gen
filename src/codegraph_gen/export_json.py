@@ -9,6 +9,7 @@ from typing import Any
 import networkx as nx
 
 from codegraph_gen.analyzer import AnalysisResult
+from codegraph_gen.paths_util import is_test_node
 
 
 def graph_to_export_dict(
@@ -31,6 +32,7 @@ def graph_to_export_dict(
                 "line_end": data.get("line_end"),
                 "signature": data.get("signature", ""),
                 "docstring": data.get("docstring", ""),
+                "is_test": is_test_node(nid, data),
             }
         )
 

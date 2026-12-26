@@ -168,3 +168,91 @@ def test_files_view_disambiguates_duplicate_filenames():
     assert labels["src/parser/base.py"] == "parser/base.py"
     assert labels["src/strategy/base.py"] == "strategy/base.py"
     assert labels["src/unique.py"] == "unique.py"
+
+
+def test_components_view_separates_prod_edges_and_preserves_inline_is_test(
+    tmp_path: Path,
+):
+    from codegraph_gen.analyzer import (
+        AnalysisResult,
+        calculate_inter_component_dependencies,
+    )
+    from codegraph_gen.export_json import graph_to_export_dict, write_graph_json
+    from codegraph_gen.visualizer import (
+        _build_view_datasets,
+        _load_graph_for_visualization,
+    )
+
+    G = nx.DiGraph()
+    G.add_node("src/cfg.py", type="file", label="cfg.py", source_file="src/cfg.py")
+    G.add_node(
+        "src/cfg.py::Config", type="class", label="Config", source_file="src/cfg.py"
+    )
+    G.add_node(
+        "src/parser/cpp.py",
+        type="file",
+        label="cpp.py",
+        source_file="src/parser/cpp.py",
+    )
+    G.add_node(
+        "src/parser/cpp.py::CppVisitor",
+        type="class",
+        label="CppVisitor",
+        source_file="src/parser/cpp.py",
+    )
+    G.add_node(
+        "src/cfg.py::inline_test",
+        type="function",
+        label="inline_test",
+        source_file="src/cfg.py",
+        is_test=True,
+    )
+    G.add_edge("src/cfg.py", "src/cfg.py::Config", relation="contains")
+    G.add_edge("src/cfg.py", "src/cfg.py::inline_test", relation="contains")
+    G.add_edge(
+        "src/parser/cpp.py", "src/parser/cpp.py::CppVisitor", relation="contains"
+    )
+    # Only the inline test connects cfg component to parser component
+    G.add_edge(
+        "src/cfg.py::inline_test",
+        "src/parser/cpp.py::CppVisitor",
+        relation="calls",
+    )
+
+    components = {
+        1: ["src/cfg.py", "src/cfg.py::Config", "src/cfg.py::inline_test"],
+        2: ["src/parser/cpp.py", "src/parser/cpp.py::CppVisitor"],
+    }
+    comp_names = {1: "src (Config)", 2: "src/parser (CppVisitor)"}
+
+    prod_deps = calculate_inter_component_dependencies(
+        G, components, exclude_tests=True
+    )
+    assert prod_deps[1] == {}
+
+    out_dir = tmp_path / ".codegraph"
+    payload = graph_to_export_dict(
+        G,
+        components,
+        {1: 0.5, 2: 0.5},
+        comp_names,
+        AnalysisResult(god_nodes=[], cycles=[], inter_comp_deps=prod_deps),
+    )
+    write_graph_json(out_dir / "graph.json", payload)
+
+    loaded_G, node_to_comp = _load_graph_for_visualization(tmp_path, out_dir)
+    assert loaded_G.nodes["src/cfg.py::inline_test"]["is_test"] is True
+
+    datasets = _build_view_datasets(loaded_G, node_to_comp)
+    file_nodes = {n["id"]: n for n in datasets["views"]["files"]["nodes"]}
+    assert file_nodes["src/parser/cpp.py"]["label"] == "parser/cpp.py"
+    assert file_nodes["src/parser/cpp.py"]["dirGroup"] == "parser"
+
+    comp_nodes = {n["id"]: n for n in datasets["views"]["components"]["nodes"]}
+    assert comp_nodes["src (Config)"]["sizeMetric"] == 3
+    assert comp_nodes["src (Config)"]["prodSizeMetric"] == 2
+
+    comp_edges = datasets["views"]["components"]["edges"]
+    assert len(comp_edges) == 1
+    assert comp_edges[0]["weight"] == 1
+    assert comp_edges[0]["prodWeight"] == 0

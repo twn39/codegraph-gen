@@ -249,9 +249,7 @@ def _lookup_class_id(
                 source_file, graph_nodes[nid].get("source_file", "")
             )
         ]
-        matched_nids = same_lang_nids or [
-            nid for nid in raw_nids if nid in graph_nodes
-        ]
+        matched_nids = same_lang_nids or [nid for nid in raw_nids if nid in graph_nodes]
 
         if strategy.has_package_sibling_scope():
             for nid in matched_nids:
@@ -829,9 +827,7 @@ def resolve_global_fallback(ctx: ResolutionContext) -> str | _StopResolution | N
             ffi_target = data.get("ffi_target", "")
             if not (ffi_target and ffi_target == caller_family):
                 return False
-        if not caller_is_test and (data.get("is_test") or is_test_path(cand_file)):
-            return False
-        return True
+        return caller_is_test or not (data.get("is_test") or is_test_path(cand_file))
 
     # Static member / metatype access on a workspace type (e.g. ImageAdjustments.default)
     if (

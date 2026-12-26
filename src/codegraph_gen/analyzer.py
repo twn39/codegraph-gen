@@ -4,7 +4,7 @@ from typing import Any
 import networkx as nx
 from pydantic import BaseModel, Field
 
-from codegraph_gen.paths_util import is_test_path
+from codegraph_gen.paths_util import is_test_node, is_test_path
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +74,8 @@ def find_god_nodes(
     degrees = dict(G.degree())
     candidates: list[tuple[str, int]] = []
     for nid, deg in degrees.items():
-        if exclude_tests:
-            sf = G.nodes[nid].get("source_file", "") or ""
-            if is_test_path(sf) or (
-                G.nodes[nid].get("type") == "file" and is_test_path(nid)
-            ):
-                continue
+        if exclude_tests and is_test_node(nid, G.nodes[nid]):
+            continue
         candidates.append((nid, deg))
 
     candidates.sort(key=lambda item: item[1], reverse=True)
@@ -172,17 +168,30 @@ def find_call_cycles(G: nx.DiGraph, max_cycles: int = 20) -> list[list[str]]:
 
 
 def calculate_inter_component_dependencies(
-    G: nx.DiGraph, components: dict[int, list[str]]
+    G: nx.DiGraph,
+    components: dict[int, list[str]],
+    *,
+    exclude_tests: bool = True,
 ) -> dict[int, dict[int, int]]:
     """Computes dependencies between different components."""
-    inter_comp_deps = {cid: {} for cid in components}
+    inter_comp_deps: dict[int, dict[int, int]] = {cid: {} for cid in components}
 
     member_to_comp = {}
     for cid, members in components.items():
         for member in members:
             member_to_comp[member] = cid
 
-    for u, v in G.edges():
+    filter_tests = exclude_tests and any(
+        not is_test_node(n, d) for n, d in G.nodes(data=True)
+    )
+
+    for u, v, data in G.edges(data=True):
+        if data.get("relation") == "contains":
+            continue
+        if filter_tests and (
+            is_test_node(u, G.nodes[u]) or is_test_node(v, G.nodes[v])
+        ):
+            continue
         u_comp = member_to_comp.get(u)
         v_comp = member_to_comp.get(v)
         if u_comp and v_comp and u_comp != v_comp:

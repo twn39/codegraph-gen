@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 # Directory segments that typically hold tests
 _TEST_DIR_NAMES = frozenset(
@@ -55,3 +57,13 @@ def is_test_path(path: str) -> bool:
     return any(
         name.endswith(suf) or lower.endswith(suf.lower()) for suf in _TEST_FILE_SUFFIXES
     )
+
+
+def is_test_node(nid: str, data: Mapping[str, Any]) -> bool:
+    """Single source of truth for test-node classification (path + inline flags)."""
+    if data.get("is_test"):
+        return True
+    sf = str(data.get("source_file") or "")
+    if sf and is_test_path(sf):
+        return True
+    return bool(data.get("type") == "file" and is_test_path(nid))
